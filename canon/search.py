@@ -6,8 +6,9 @@ import sys
 from collections import Counter
 from hashlib import sha256
 from html.parser import HTMLParser
-from math import sqrt
+from math import exp, sqrt
 from pathlib import Path
+from time import perf_counter
 from unicodedata import normalize
 from urllib.parse import quote
 
@@ -17,7 +18,8 @@ from .db import Passage, add_source, db
 from .generation import generate
 
 bp = Blueprint("search", __name__)
-STOP = set("a an the do how can what is are and or i in of to for does why who".split())
+STOP = set("a an the do how can what is are and or i in of to for does why who "
+           "which were was did when where has have had into this that with most".split())
 WIKI_HOST = "en.wikipedia.org"
 MAX_BYTES = 3 * 1024 * 1024
 MAX_PARAGRAPHS = 12
@@ -94,6 +96,158 @@ def retrieve(conn, project_id, query, limit=6):
     # reserve a single slot there for web context when three or more book passages match.
     web = candidates(True)
     return (local[:3] + web[:1] + local[3:] + web[1:])[:limit]
+
+
+# Each training row is a question, a supporting sentence and a less relevant
+# sentence. Only features are learned, never the text of a user's books.
+TRAINING_PAIRS = (
+    ("How many bridges span the river?", "Four bridges span the river.",
+     "The river flows past the old bridges."),
+    ("How many seats are available?", "The hall has 120 seats.",
+     "Seats are available in the hall."),
+    ("When did the museum open?", "The museum opened in 1978.",
+     "The museum is open to visitors."),
+    ("How many buses leave after noon?", "After noon 7 buses leave the station.",
+     "Buses leave the station after noon."),
+    ("How many windows face east?", "There are 12 windows facing east.",
+     "Section 4 shows the windows that face east."),
+    ("How many books did the shop sell?", "The shop sold 42 books.",
+     "The shop opened in 2021 to sell books."),
+    ("What powers the lighthouse?", "Solar cells power the lighthouse.",
+     "The lighthouse is a familiar landmark."),
+    ("Where are seeds stored?", "Seeds are stored in the cold room.",
+     "Seeds germinate during spring."),
+    ("Why do leaves turn yellow?", "Leaves turn yellow because chlorophyll breaks down.",
+     "Yellow flowers attract insects."),
+    ("What is a prime number?", "A prime number has exactly two divisors.",
+     "The number of visitors doubled."),
+    ("Which tool measures pressure?", "The barometer measures air pressure.",
+     "Use the tool with care."),
+    ("What does the return valve prevent?", "A return valve prevents reverse flow.",
+     "A spring valve can prevent damage."),
+    ("What does a weather station record?", "Weather stations record daily rainfall.",
+     "The station is next to the weather office."),
+    ("Who designed the central library?", "Lee designed the central library.",
+     "The library is near the central park."),
+    ("What is a solar cell?", "A solar cell converts light into electricity.",
+     "A cell sample was sent to the solar research laboratory."),
+    ("Where is the first aid kit?", "The first aid kit is in the office.",
+     "Kit storage is covered in the first chapter about aid."),
+    ("What reduces friction?", "Oil reduces friction between surfaces.",
+     "Friction can produce heat."),
+    ("Which metal conducts electricity?", "Copper is a metal that conducts electricity.",
+     "Metal tools were first displayed at the electricity exhibition in 1952."),
+)
+FILLER = set("many much about from describe explain give me tell please".split())
+QUANTITY = re.compile(r"(?<![\d.])\b(?:\d[\d,]*|one|two|three|four|five|six|seven|eight|nine|ten)\s+(\w+)", re.I)
+
+
+def _content(text):
+    words = []
+    for word in _words(text):
+        if word not in FILLER:
+            if len(word) > 4:
+                word = word.removesuffix("s").removesuffix("ed").removesuffix("e")
+            words.append(word)
+    return words
+
+
+def _features(question, sentence):
+    words = _content(question)
+    target = set(words)
+    tokens = _content(sentence)
+    matches = target.intersection(tokens)
+    pairs = set(zip(words, words[1:]))
+    adjacent = pairs.intersection(zip(tokens, tokens[1:]))
+    numeric = bool(re.search(r"\b(how many|how much|when|year|number of)\b", question, re.I))
+    has_value = bool(re.search(r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b",
+                               sentence, re.I))
+    count_match = numeric and any(target.intersection(_content(w)) for w in QUANTITY.findall(sentence))
+    return (len(matches) / max(len(target), 1),
+            len(adjacent) / max(len(pairs), 1),
+            len(matches) / sqrt(max(len(tokens) * len(target), 1)),
+            float(numeric and has_value and bool(matches)), float(count_match))
+
+
+def fit_model(pairs, epochs=60):
+    """Fit a small pairwise logistic ranker with L2 regularization in memory."""
+    differences = []
+    for question, preferred, other in pairs:
+        a, b = _features(question, preferred), _features(question, other)
+        differences.append(tuple(x - y for x, y in zip(a, b)))
+    weights = [0.0] * len(differences[0])
+    for _ in range(epochs):
+        for delta in differences:
+            margin = sum(w * x for w, x in zip(weights, delta))
+            gradient = 1 / (1 + exp(margin))
+            for i, x in enumerate(delta):
+                weights[i] += 0.1 * (gradient * x - 0.01 * weights[i])
+    return tuple(weights)
+
+
+WEIGHTS = fit_model(TRAINING_PAIRS)
+
+
+def _spans(body):
+    for match in re.finditer(r"\S.*?(?:[.!?](?=\s|$)|$)", body, re.S):
+        start, end = match.span()
+        while end - start > 550:
+            split = body.rfind(" ", start + 350, start + 550)
+            split = split if split != -1 else start + 550
+            yield start, body[start:split]
+            start = split
+        yield start, body[start:end].strip()
+
+
+def _best_span(question, body):
+    """Return verbatim evidence and a nearby context window within the model budget."""
+    best_score = 0
+    selected = None
+    # Limit very long unpunctuated text. The original offset preserves page citations.
+    for start, sentence in _spans(body):
+        features = _features(question, sentence)
+        score = sum(w * x for w, x in zip(WEIGHTS, features))
+        if score > best_score:
+            best_score = score
+            selected = (start, sentence)
+    if not selected:
+        return 0, "", body[:850]
+    start, sentence = selected
+    offset = max(0, min(start - 130, len(body) - 850))
+    return best_score, sentence, body[offset:offset+850]
+
+
+def prepare_evidence(question, hits):
+    """Retain result order so excerpt numbers always match visible citations."""
+    best_score = 0
+    evidence = None
+    contexts = []
+    for number, hit in enumerate(hits[:4], 1):
+        score, sentence, context = _best_span(question, hit["body"])
+        contexts.append({**hit, "body": context})
+        if score > best_score:
+            best_score = score
+            evidence = (number, sentence)
+    return evidence, contexts
+
+
+def check_citations(question, answer, contexts):
+    """Flag suspect source numbers without replacing the generator's own citation."""
+    if not answer or answer.startswith(("Local model unavailable", "Insufficient evidence")):
+        return [], ""
+    labels = {int(n) for n in re.findall(r"\[(\d{1,4})\]", answer)}
+    valid = sorted(n for n in labels if 1 <= n <= len(contexts))
+    if not labels or len(valid) != len(labels):
+        return valid, "The answer has a missing or out-of-range citation. Check the passages."
+    claim = set(_content(re.sub(r"\[\d+\]", "", answer))) - set(_content(question))
+    overlaps = [claim.intersection(_content(row["body"])) for row in contexts]
+    cited = set().union(*(overlaps[n - 1] for n in valid))
+    best = max(range(len(contexts)), key=lambda i: len(overlaps[i]))
+    if len(overlaps[best]) >= len(cited) + 2:
+        return valid, f"Passage [{best + 1}] matches more of the answer. Compare it with the cited text."
+    if any(word.isdecimal() for word in claim - cited):
+        return valid, "A number in this answer is missing from the cited text. Check the figures."
+    return valid, ""
 
 
 class ArticleParser(HTMLParser):
@@ -224,9 +378,18 @@ def find(pid):
             flash("Added Wikipedia excerpts. Rebuild the curriculum to include them."
                   if added else "This article is already in the project.")
             return redirect(url_for("search.find", pid=pid, q=query or _article_title(article)), 303)
+    start = perf_counter()
     hits = retrieve(db(), pid, query)
+    evidence, contexts = prepare_evidence(query, hits)
+    elapsed = round((perf_counter() - start) * 1000, 1)
     answer = None
+    model_seconds = None
     if hits and request.method == "POST" and form.get("generate") and not error:
-        answer = generate(query, hits)
+        start = perf_counter()
+        answer = generate(query, contexts)
+        model_seconds = round(perf_counter() - start, 2)
+    references, warning = check_citations(query, answer, contexts)
     return render_template("search.html", q=query, hits=hits, answer=answer,
-                           article=article[:100], error=error)
+                           article=article[:100], error=error, evidence=evidence,
+                           references=references, warning=warning,
+                           pairs=len(TRAINING_PAIRS), elapsed=elapsed, model_seconds=model_seconds)

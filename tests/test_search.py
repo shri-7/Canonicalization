@@ -1,9 +1,11 @@
 import json
+from io import BytesIO
 from unittest.mock import patch
 
 from canon.db import Passage, add_source, db
 from canon.search import MAX_BYTES, MAX_PARAGRAPHS, _rerank, _vector, retrieve
-from tests.support import Workspace
+from canon.search import TRAINING_PAIRS, WEIGHTS, check_citations, fit_model, prepare_evidence
+from tests.support import Workspace, make_pdf
 
 
 class SearchTests(Workspace):
@@ -185,3 +187,79 @@ class WikipediaTests(Workspace):
             count = db().execute("SELECT count(*) FROM passages JOIN sources s "
                                  "ON s.id=source_id WHERE s.kind='web'").fetchone()[0]
             self.assertEqual(count, MAX_PARAGRAPHS)
+
+
+class EvidenceModelTests(Workspace):
+    """Independent test documents go through the same PDF and SQLite paths as the UI."""
+
+    def test_training_is_repeatable_and_label_sensitive(self):
+        self.assertEqual(fit_model(TRAINING_PAIRS), WEIGHTS)
+        self.assertNotEqual(fit_model(TRAINING_PAIRS, epochs=0), WEIGHTS)
+        reversed_pairs = [(q, b, a) for q, a, b in TRAINING_PAIRS]
+        self.assertEqual(tuple(-w for w in WEIGHTS), fit_model(reversed_pairs))
+
+    def test_evidence_survives_context_limit_and_keeps_source_id(self):
+        body = ("The introduction concerns plants. " * 36 +
+                "The colony contains 72 nests. " + "The next topic is pollination. " * 24)
+        hits = [{"body": "The colony was observed."}, {"body": body}]
+        evidence, contexts = prepare_evidence("How many nests does the colony contain?", hits)
+        self.assertEqual(evidence, (2, "The colony contains 72 nests."))
+        self.assertIn(evidence[1], contexts[1]["body"])
+        self.assertLessEqual(len(contexts[1]["body"]), 850)
+        self.assertEqual(hits[1]["body"], body)
+        self.assertIsNone(prepare_evidence("Ocean depth?", hits)[0])
+
+    def test_independent_two_pdf_questions(self):
+        books = [
+            ("habitats", make_pdf(
+                "Mountain research\nA camera monitors the pass. Snow leopards live in alpine terrain.",
+                "The wetlands\nThe survey began in 2003. Researchers counted 68 herons in the wetlands.",
+                "Fresh water\nEvaporation turns water into vapour. Cold air causes condensation.")),
+            ("transport", make_pdf(
+                "Cycle paths\nThe pilot lasted a month. The new route has 16 crossings.",
+                "Electric trains\nA battery stores energy. Braking recovers energy for the battery.",
+                "Harbour\nThe first ferry departed in 1984. The ferry carries bicycles.")),
+        ]
+        files = [(BytesIO(data), name + ".pdf") for name, data in books]
+        self.client.post("/projects/1/", data={"books": files})
+        examples = [
+            ("Where do snow leopards live?", "habitats", 1, "alpine terrain"),
+            ("How many herons were counted?", "habitats", 2, "68 herons"),
+            ("What causes condensation?", "habitats", 3, "Cold air"),
+            ("How many crossings does the route have?", "transport", 1, "16 crossings"),
+            ("What recovers energy for the battery?", "transport", 2, "Braking"),
+            ("When did the first ferry depart?", "transport", 3, "1984"),
+        ]
+        with self.app.app_context():
+            for query, title, page, answer in examples:
+                with self.subTest(query=query):
+                    hits = retrieve(db(), 1, query)
+                    evidence, _ = prepare_evidence(query, hits)
+                    number, text = evidence
+                    source = hits[number - 1]
+                    self.assertIn(answer, text)
+                    self.assertIn(text, source["body"])
+                    self.assertEqual((source["title"], source["page_no"]), (title, page))
+        response = self.client.get("/projects/1/search", query_string={"q": examples[0][0]})
+        self.assertIn(b"Best matching excerpt", response.data)
+        self.assertIn(b'href="#passage-1"', response.data)
+        self.assertIn(b"alpine terrain", response.data)
+
+    def test_unrelated_question_has_no_answer(self):
+        page = self.client.get(self.sample() + "search?q=Which+planet+has+the+most+moons")
+        self.assertNotIn(b"Best matching excerpt", page.data)
+        self.assertIn(b"No matching passages", page.data)
+
+    def test_citation_checks_keep_the_original_references(self):
+        contexts = [{"body": "The museum has 20 rooms."},
+                    {"body": "The exhibition features green pottery and handwoven rugs."}]
+        refs, warning = check_citations("How many rooms?", "30 rooms [1]", contexts)
+        self.assertEqual(refs, [1])
+        self.assertIn("number", warning)
+        refs, warning = check_citations("What is on display?", "Green pottery and handwoven rugs [1]", contexts)
+        self.assertEqual(refs, [1])
+        self.assertIn("Passage [2]", warning)
+        self.assertEqual(check_citations("Rooms?", "20 rooms [1]", contexts), ([1], ""))
+        refs, warning = check_citations("Rooms?", "Eight rooms [5]", contexts)
+        self.assertFalse(refs)
+        self.assertIn("out-of-range", warning)

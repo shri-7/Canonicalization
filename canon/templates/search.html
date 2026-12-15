@@ -15,6 +15,11 @@
   .result.web .count {background:#fff2d9;color:#79581d}
   .result.web small {margin-top:14px}
   .answer p {white-space:pre-line}
+  .extract {background:#f1f7f1;border-color:#d3e5d1}
+  .extract blockquote {margin:14px 0;line-height:1.7}
+  .extract .label {color:var(--green)}
+  .extract details {margin-top:12px;color:var(--muted);font-size:13px}
+  .result:target {border-color:var(--green);scroll-margin:18px}
   .model-note {margin:-4px 0 20px}
   @media(max-width:490px) {
     .search-tools .bar {flex-wrap:wrap}
@@ -43,6 +48,24 @@
   </form>
 </details>
 {% if hits %}
+{% if evidence %}
+{% set source = hits[evidence[0] - 1] %}
+<article class="card extract">
+  <div class="row">
+    <div class="label">Best matching excerpt</div>
+    <small>Local search · {{elapsed}} ms</small>
+  </div>
+  <blockquote>{{evidence[1]}}</blockquote>
+  <a href="#passage-{{evidence[0]}}">[{{evidence[0]}}] {{source.title}} · {% if source.kind == 'web' %}Wikipedia{% else %}p. {{source.page_no}}{% endif %} ↓</a>
+  <details>
+    <summary>How did the model select this?</summary>
+    <p>SQLite finds keyword matches. Word and character similarity refine the order.
+    A model trained on {{pairs}} example pairs then compares sentences in the first four passages.
+    It scores matching terms, word order, sentence length and numbers.</p>
+    <p>This excerpt comes directly from a source. Open its citation to check whether it answers your question.</p>
+  </details>
+</article>
+{% endif %}
 <div class="row subtitle">
   <h2>Top passages <span class="count">{{hits|length}}</span></h2>
   <form method="post" action="{{url_for('search.find',pid=pid)}}" id="ask">
@@ -52,9 +75,16 @@
   </form>
 </div>
 {% if answer %}
-<article class="card answer"><h3>Local model · verify citations</h3><p>{{answer}}</p></article>
+<article class="card answer">
+  <h3>Local model · {{model_seconds}} s</h3><p>{{answer}}</p>
+  {% if warning %}<p role="alert"><strong>{{warning}}</strong></p>{% endif %}
+  {% for n in references %}
+  {% set ref = hits[n - 1] %}
+  <div><a href="#passage-{{n}}">[{{n}}] {{ref.title}} · {% if ref.kind == 'web' %}Wikipedia{% else %}p. {{ref.page_no}}{% endif %} ↓</a></div>
+  {% endfor %}
+</article>
 {% else %}
-<small class="model-note">Optional answers use up to four passages and require llama-server on port 8080.</small>
+<small class="model-note">Optional answers use up to four passages and require a local model server on port 8080.</small>
 {% endif %}
 {% for h in hits %}
 <article class="card result {% if h.kind=='web' %}web{% endif %}" id="passage-{{loop.index}}">
