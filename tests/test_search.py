@@ -263,3 +263,29 @@ class EvidenceModelTests(Workspace):
         refs, warning = check_citations("Rooms?", "Eight rooms [5]", contexts)
         self.assertFalse(refs)
         self.assertIn("out-of-range", warning)
+
+
+class SearchHandoffTests(Workspace):
+    def test_scoped_search_and_existing_citation_links(self):
+        path = self.sample() + "search"
+        with self.app.app_context():
+            row = db().execute("SELECT id FROM lessons WHERE project_id=2 AND title='Spacing'").fetchone()
+            lesson_id = row[0]
+        local = self.client.get(path, query_string={"q": "spacing", "lesson": lesson_id})
+        self.assertIn(b"Searching lesson", local.data)
+        self.assertIn(b"/projects/2/curriculum#source-", local.data)
+        other = self.client.get(path, query_string={"q": "retrieval", "lesson": lesson_id})
+        self.assertIn(b"No matching passages", other.data)
+        self.assertNotIn(b"Memory workshop", other.data)
+        foreign = self.client.get("/projects/1/search", query_string={"q": "spacing", "lesson": lesson_id})
+        self.assertEqual(foreign.status_code, 303)
+        self.assertEqual(foreign.location, "/projects/1/curriculum")
+
+    @patch("canon.search.generate")
+    def test_model_only_receives_lesson_text(self, model):
+        model.return_value = "One source [1]."
+        path = self.sample() + "search"
+        with self.app.app_context():
+            row = db().execute("SELECT id FROM lessons WHERE project_id=2 AND title='Spacing'").fetchone()
+        self.client.post(path, data={"q": "spacing retrieval", "generate":"1", "lesson":row[0]})
+        self.assertEqual([p["heading"] for p in model.call_args.args[1]], ["Spacing"])

@@ -26,12 +26,30 @@
     .search-tools button {width:100%}
   }
 </style>
-<h1>Search</h1>
+<div class="row">
+  <h1>Search</h1>
+  {% if built %}
+    <a href="{{url_for('curriculum.show',pid=pid)}}">View curriculum →</a>
+  {% elif indexed %}
+    <form action="{{url_for('curriculum.show',pid=pid)}}" method="post"><button>Build curriculum →</button></form>
+  {% else %}
+    <a href="{{url_for('intake.library',pid=pid)}}">Add books →</a>
+  {% endif %}
+</div>
+{% if lesson %}
+<div class="notice row" style="margin-top:16px">
+  <span>Searching lesson {{lesson.position}} · <strong>{{lesson.title}}</strong></span>
+  <a href="{{url_for('search.find',pid=pid,q=q)}}">Search all sources</a>
+</div>
+{% else %}
 <p class="intro">Enter a question or topic to find passages and check their sources.</p>
+{% endif %}
 <form class="row bar search-bar" method="get" action="{{url_for('search.find',pid=pid)}}" role="search">
+  {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
   <input type="search" placeholder="Try retrieval practice" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
   <button>Search</button>
 </form>
+{% if not lesson %}
 <details class="card search-tools" {% if error %}open{% endif %}>
   <summary>Add Wikipedia context</summary>
   <p>Only the title you enter below goes to English Wikipedia. Your books and search stay on this device.</p>
@@ -47,6 +65,7 @@
     {% if error %}<p role="alert">{{error}}</p>{% endif %}
   </form>
 </details>
+{% endif %}
 {% if hits %}
 {% if evidence %}
 {% set source = hits[evidence[0] - 1] %}
@@ -69,6 +88,7 @@
 <div class="row subtitle">
   <h2>Top passages <span class="count">{{hits|length}}</span></h2>
   <form method="post" action="{{url_for('search.find',pid=pid)}}" id="ask">
+    {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
     <input type="hidden" name="q" value="{{q}}">
     <input type="hidden" name="generate" value="1">
     <button class="soft">Ask local model</button>
@@ -101,6 +121,9 @@
   <p>{{h.body}}</p>
   {% if h.kind=='web' %}
   <small>Excerpt from <a href="{{h.uri}}" target="_blank" rel="noopener noreferrer">{{h.uri}} ↗</a></small>
+  {% endif %}
+  {% if h.id in linked %}
+  <a href="{{url_for('curriculum.show',pid=pid,_anchor='source-' ~ h.id)}}">See this passage in lesson {{linked[h.id]}} →</a>
   {% endif %}
 </article>
 {% endfor %}

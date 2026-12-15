@@ -69,7 +69,7 @@ def _rerank(candidates, query):
     return [row for rank, row in ranked]
 
 
-def retrieve(conn, project_id, query, limit=6):
+def retrieve(conn, project_id, query, limit=6, *, lesson_id=None):
     terms = list(dict.fromkeys(_words(query[:300])))[:16]
     if not terms or limit <= 0:
         return []
@@ -82,8 +82,11 @@ def retrieve(conn, project_id, query, limit=6):
                FROM passage_index JOIN passages p ON passage_index.rowid=p.id
                JOIN sources s ON p.source_id=s.id
                WHERE passage_index MATCH ? AND s.project_id=? AND (s.kind='web')=?
+                 AND (? IS NULL OR EXISTS (
+                     SELECT 1 FROM evidence e JOIN lessons l ON e.lesson_id=l.id
+                     WHERE e.passage_id=p.id AND l.id=? AND l.project_id=s.project_id))
                ORDER BY score,p.id LIMIT ?""",
-            (match, project_id, web, 12 if web else 36),
+            (match, project_id, web, lesson_id, lesson_id, 12 if web else 36),
         ).fetchall()
         return _rerank(rows, vector)
 
@@ -364,6 +367,14 @@ def import_article(conn, project_id, raw_title):
 def find(pid):
     form = request.form if request.method == "POST" else request.args
     query = form.get("q", "").strip()[:300]
+    conn = db()
+    lesson = None
+    if "lesson" in form:
+        lesson = conn.execute("SELECT * FROM lessons WHERE project_id=? AND id=?",
+                              (pid, form["lesson"])).fetchone()
+        if lesson is None:
+            flash("That lesson is unavailable. Open the latest curriculum to choose a lesson.")
+            return redirect(url_for("curriculum.show", pid=pid), 303)
     article = ""
     error = None
     if request.method == "POST" and form.get("import_wiki"):
@@ -379,7 +390,7 @@ def find(pid):
                   if added else "This article is already in the project.")
             return redirect(url_for("search.find", pid=pid, q=query or _article_title(article)), 303)
     start = perf_counter()
-    hits = retrieve(db(), pid, query)
+    hits = retrieve(conn, pid, query, lesson_id=lesson["id"] if lesson else None)
     evidence, contexts = prepare_evidence(query, hits)
     elapsed = round((perf_counter() - start) * 1000, 1)
     answer = None
@@ -389,7 +400,19 @@ def find(pid):
         answer = generate(query, contexts)
         model_seconds = round(perf_counter() - start, 2)
     references, warning = check_citations(query, answer, contexts)
+    # Link only the displayed results, not every evidence record in the project.
+    linked = {}
+    if hits:
+        marks = ",".join("?" for _ in hits)
+        rows = conn.execute(
+            f"""SELECT e.passage_id,l.position FROM evidence e JOIN lessons l ON e.lesson_id=l.id
+                WHERE l.project_id=? AND e.passage_id IN ({marks})""",
+            (pid, *(row["id"] for row in hits)))
+        linked = {row["passage_id"]: row["position"] for row in rows}
+    indexed = conn.execute("SELECT 1 FROM sources WHERE project_id=? LIMIT 1", (pid,)).fetchone()
+    built = conn.execute("SELECT 1 FROM lessons WHERE project_id=? LIMIT 1", (pid,)).fetchone()
     return render_template("search.html", q=query, hits=hits, answer=answer,
+                           lesson=lesson, linked=linked, indexed=indexed, built=built,
                            article=article[:100], error=error, evidence=evidence,
                            references=references, warning=warning,
                            pairs=len(TRAINING_PAIRS), elapsed=elapsed, model_seconds=model_seconds)
