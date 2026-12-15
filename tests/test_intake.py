@@ -22,3 +22,39 @@ class IntakeTests(Workspace):
         for data in (b"not a PDF", make_pdf("")):
             with self.assertRaises(ValueError):
                 parse_pdf(data)
+
+    def test_running_edges_and_chapters(self):
+        data = make_pdf(
+            "Research handbook\nChapter 1\nSpacing\nStudy over time.\nHandbook | 1",
+            "Research handbook\nResearch handbook\nThis is body text.\nHandbook | 2",
+            "",
+            "Research handbook\nChapter 2\nRecall\nTest your memory.\nHandbook | 4",
+        )
+        response = self.client.post("/projects/1/", data={"books": (BytesIO(data), "Notes.pdf")},
+                                    follow_redirects=True)
+        self.assertIn(b"skipped 1 page", response.data)
+        with self.app.app_context():
+            rows = db().execute("SELECT * FROM passages ORDER BY position").fetchall()
+            self.assertEqual([r["page_no"] for r in rows], [1, 2, 4])
+            self.assertIn("Spacing", rows[0]["heading"])
+            self.assertIn("Recall", rows[2]["heading"])
+            self.assertNotIn("Research handbook", rows[0]["body"])
+            self.assertIn("Research handbook", rows[1]["body"])
+            self.assertNotIn("Handbook |", rows[-1]["body"])
+            hit = db().execute("SELECT p.page_no FROM passage_index f JOIN passages p "
+                               "ON p.id=f.rowid WHERE passage_index MATCH 'memory'").fetchone()
+            self.assertEqual(hit[0], 4)
+
+    def test_two_sections_on_one_page_and_continuation(self):
+        count, chunks = parse_pdf(make_pdf(
+            "1.1 Study\nReview with examples.\n1.2 Practice\nUse spaced sessions.",
+            "and check your progress every week."))
+        self.assertEqual(count, 2)
+        self.assertEqual([p.heading for p in chunks], ["1.1 Study", "1.2 Practice", "1.2 Practice"])
+        self.assertEqual(chunks[-1].page_no, 2)
+
+    def test_short_documents_retain_text_and_numbered_chapters(self):
+        _, chunks = parse_pdf(make_pdf("Chapter 1\nPractice.", "Chapter 2\nPractice."))
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual(chunks[1].heading, "Chapter 2")
+        self.assertIn("Practice.", chunks[0].body)
