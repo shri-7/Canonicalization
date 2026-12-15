@@ -59,3 +59,26 @@ BEGIN
     SELECT raise(ABORT, 'Evidence must belong to the same project');
 END;
 CREATE INDEX IF NOT EXISTS evidence_passage ON evidence(passage_id);
+CREATE INDEX IF NOT EXISTS sources_project_kind ON sources(project_id, kind);
+CREATE INDEX IF NOT EXISTS passages_source_page ON passages(source_id, page_no);
+CREATE TABLE IF NOT EXISTS passage_vectors (
+    passage_id INTEGER PRIMARY KEY REFERENCES passages(id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    dims INTEGER NOT NULL CHECK (dims > 0),
+    vector BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lesson_meta (
+    lesson_id INTEGER PRIMARY KEY REFERENCES lessons(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL DEFAULT '',
+    keywords TEXT NOT NULL DEFAULT '',
+    questions TEXT NOT NULL DEFAULT '',
+    cluster_score REAL NOT NULL DEFAULT 1.0
+);
+CREATE TABLE IF NOT EXISTS book_summaries (
+    source_id INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+    executive_summary TEXT NOT NULL DEFAULT '',
+    sections_text TEXT NOT NULL DEFAULT '',
+    key_concepts TEXT NOT NULL DEFAULT '',
+    grounding_score REAL NOT NULL DEFAULT 1.0,
+    word_count INTEGER NOT NULL DEFAULT 0
+);

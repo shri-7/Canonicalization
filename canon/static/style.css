@@ -50,7 +50,17 @@ table{width:100%;border-collapse:collapse;text-align:left}
 td,th{padding:14px 20px}
 th{font-size:13px;color:var(--muted);background:#f6f8f6;white-space:nowrap}
 td{border-top:1px solid var(--line)}
-td:first-child{width:62%}
+td:first-child{width:54%}
+.right{text-align:right;white-space:nowrap}
+.danger-btn{padding:6px 11px;font-size:12px;color:#8c2d19;border-color:#ead3cd}
+.danger-btn:hover{background:#fdf0ed}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:18px}
+.metric{background:white;border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+.metric b{display:block;font-size:18px;color:var(--green)}
+.metric span{font-size:12px;color:var(--muted)}
+.filter-tabs{display:flex;flex-wrap:wrap;gap:8px}
+.pill{font-size:13px;padding:6px 13px;border-radius:99px;border:1px solid var(--line);background:white;color:var(--muted)}
+.pill.active,.pill:hover{background:#e7f2ea;border-color:#9dc4b1;color:var(--green);text-decoration:none}
 .bar{flex-wrap:nowrap;margin-bottom:25px}
 summary{cursor:pointer;font-weight:600}
 details article{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}

@@ -3,17 +3,26 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlparse
 
-from flask import Flask, abort, flash, g, redirect, render_template, request, url_for
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
 from . import curriculum, intake, search
-from .db import Passage, add_source, close, db, initialize
+from .db import Passage, add_source, close, db, initialize, project_stats
+from .embeddings import active_model_name, ensure_project_vectors
+from .summarizer import ensure_project_summaries
 
 
 def create_app(config=None):
     app = Flask(__name__, instance_relative_config=True)
+    trusted = [
+        "localhost", "127.0.0.1",
+        ".ngrok-free.app", ".ngrok-free.dev", ".ngrok.app", ".ngrok.io",
+    ]
+    extra_host = os.environ.get("CANON_PUBLIC_HOST", "").strip()
+    if extra_host:
+        trusted.append(extra_host)
     app.config.update(DATABASE=Path(app.instance_path) / "canon.sqlite3",
                       SECRET_KEY=os.urandom(32), MAX_CONTENT_LENGTH=100 * 1024 * 1024,
-                      TRUSTED_HOSTS=["localhost", "127.0.0.1"])
+                      TRUSTED_HOSTS=trusted)
     if config:
         app.config.update(config)
     Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
@@ -70,6 +79,7 @@ def create_app(config=None):
             for title, items in books.items():
                 add_source(conn, pid, kind="sample", title=title, digest=sha256(title.encode()).hexdigest(),
                            page_count=len(items), passages=[Passage(i,h,b) for i,(h,b) in enumerate(items,1)])
+            ensure_project_vectors(conn, pid)
             curriculum.build(conn, pid)
         flash("Sample loaded in a separate project. Try searching for retrieval practice.")
         return redirect(url_for("intake.library", pid=pid))
@@ -77,5 +87,52 @@ def create_app(config=None):
     @app.get("/projects/<int:pid>/team")
     def team(pid):
         return render_template("team.html")
+
+    @app.get("/api/projects/<int:pid>/stats")
+    def api_stats(pid):
+        stats = project_stats(db(), pid)
+        stats["embed_model"] = active_model_name()
+        return jsonify(stats)
+
+    @app.get("/api/projects/<int:pid>/search")
+    def api_search(pid):
+        query = request.args.get("q", "").strip()[:300]
+        kind = request.args.get("kind")
+        if kind not in {"book", "web"}:
+            kind = None
+        try:
+            limit = max(1, min(25, int(request.args.get("limit", 8))))
+        except ValueError:
+            limit = 8
+        hits = search.retrieve(db(), pid, query, limit=limit, kind=kind)
+        evidence, _ = search.prepare_evidence(query, hits)
+        brief = search.synthesize_brief(query, hits)
+        humanized = search.humanize_search_response(query, hits, brief)
+        return jsonify({
+            "query": query,
+            "embed_model": active_model_name(),
+            "count": len(hits),
+            "best_excerpt": {"hit_index": evidence[0], "text": evidence[1]} if evidence else None,
+            "humanized": humanized,
+            "brief": brief,
+            "hits": hits,
+        })
+
+    @app.get("/api/projects/<int:pid>/curriculum")
+    def api_curriculum(pid):
+        lessons = curriculum.outline(db(), pid)
+        return jsonify({"project_id": pid, "count": len(lessons), "lessons": lessons})
+
+    @app.get("/api/projects/<int:pid>/summaries")
+    def api_summaries(pid):
+        conn = db()
+        with conn:
+            summaries = ensure_project_summaries(conn, pid)
+        return jsonify({
+            "project_id": pid,
+            "embed_model": active_model_name(),
+            "count": len(summaries),
+            "summaries": summaries,
+        })
 
     return app

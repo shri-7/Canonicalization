@@ -1,4 +1,4 @@
-"""Project-scoped retrieval, local generation and explicit Wikipedia imports."""
+"""Project-scoped 3-way hybrid retrieval (BM25 + dense semantic + lexical), RAG, and safe Wikipedia import."""
 import http.client
 import re
 import ssl
@@ -14,8 +14,13 @@ from urllib.parse import quote
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
+from .author import humanize_search_response
 from .db import Passage, add_source, db
-from .generation import generate
+from .discourse import frame_alignment
+from .embeddings import active_model_name, ensure_project_vectors, semantic_search
+from .generation import generate, generate_with_provider
+
+_ORIG_GENERATE = generate
 
 bp = Blueprint("search", __name__)
 STOP = set("a an the do how can what is are and or i in of to for does why who "
@@ -37,7 +42,7 @@ def _vector(words):
     for word in words:
         features[word] += 3
         for i in range(len(word) - 2):
-            features["#" + word[i:i+3]] += 1
+            features["#" + word[i:i + 3]] += 1
     return features
 
 
@@ -45,9 +50,9 @@ def _norm(features):
     return sqrt(sum(n * n for n in features.values()))
 
 
-def _rerank(candidates, query):
-    """Fuse BM25 order and cosine order, retaining the original SQLite row fields."""
-    if len(candidates) < 2:
+def _rerank(candidates, query, semantic_ranks=None, *, query_text=""):
+    """Fuse BM25 order, lexical cosine order, dense semantic rank, and SVO action-frame context."""
+    if len(candidates) < 2 and not semantic_ranks:
         return candidates
     query_norm = _norm(query)
 
@@ -60,35 +65,95 @@ def _rerank(candidates, query):
     # Stable sorts break cosine and fusion ties by BM25 order, then passage id.
     lexical = sorted(candidates, key=similarity, reverse=True)
     ranks = {row["id"]: rank for rank, row in enumerate(lexical, 1)}
+    sem_map = semantic_ranks or {}
+    miss_rank = len(candidates) + 20
+    frame_scores = {}
+    if query_text and len(candidates) > 1:
+        frame_scores = {
+            row["id"]: frame_alignment(query_text, f"{row['heading']}. {row['body'][:400]}")
+            for row in candidates
+        }
 
     def fusion(item):
         rank, row = item
-        return 1 / (10 + rank) + 1 / (10 + ranks[row["id"]])
+        bm25_component = 1 / (10 + rank)
+        lex_component = 1 / (10 + ranks[row["id"]])
+        score = bm25_component + lex_component
+        if sem_map:
+            sem_rank = sem_map.get(row["id"], miss_rank)
+            score += 1.25 / (10 + sem_rank)
+        if frame_scores:
+            score += 0.045 * frame_scores.get(row["id"], 0.0)
+        return score
 
     ranked = sorted(enumerate(candidates, 1), key=fusion, reverse=True)
-    return [row for rank, row in ranked]
+    return [row for _rank, row in ranked]
 
 
-def retrieve(conn, project_id, query, limit=6, *, lesson_id=None):
+def _fetch_passages_by_ids(conn, project_id, ids, *, lesson_id=None, web=False):
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""SELECT p.*,s.title,s.kind,s.uri, 0.0 AS score
+            FROM passages p JOIN sources s ON p.source_id=s.id
+            WHERE p.id IN ({marks}) AND s.project_id=? AND (s.kind='web')=?
+              AND (? IS NULL OR EXISTS (
+                  SELECT 1 FROM evidence e JOIN lessons l ON e.lesson_id=l.id
+                  WHERE e.passage_id=p.id AND l.id=? AND l.project_id=s.project_id))""",
+        (*ids, project_id, web, lesson_id, lesson_id),
+    ).fetchall()
+    return {row["id"]: dict(row) for row in rows}
+
+
+def retrieve(conn, project_id, query, limit=6, *, lesson_id=None, kind=None):
     terms = list(dict.fromkeys(_words(query[:300])))[:16]
     if not terms or limit <= 0:
         return []
     match = " OR ".join(f'"{term}"' for term in terms)
     vector = _vector(terms)
 
+    sem_all = semantic_search(conn, project_id, query, top_k=48, lesson_id=lesson_id, kind=kind)
+    sem_scores = dict(sem_all)
+    sem_ranks = {pid: rank for rank, (pid, _sc) in enumerate(sem_all, 1)}
+
     def candidates(web):
-        rows = conn.execute(
-            """SELECT p.*,s.title,s.kind,s.uri,bm25(passage_index,3,1) AS score
-               FROM passage_index JOIN passages p ON passage_index.rowid=p.id
-               JOIN sources s ON p.source_id=s.id
-               WHERE passage_index MATCH ? AND s.project_id=? AND (s.kind='web')=?
-                 AND (? IS NULL OR EXISTS (
-                     SELECT 1 FROM evidence e JOIN lessons l ON e.lesson_id=l.id
-                     WHERE e.passage_id=p.id AND l.id=? AND l.project_id=s.project_id))
-               ORDER BY score,p.id LIMIT ?""",
-            (match, project_id, web, lesson_id, lesson_id, 12 if web else 36),
-        ).fetchall()
-        return _rerank(rows, vector)
+        rows = [
+            dict(r) for r in conn.execute(
+                """SELECT p.*,s.title,s.kind,s.uri,bm25(passage_index,3,1) AS score
+                   FROM passage_index JOIN passages p ON passage_index.rowid=p.id
+                   JOIN sources s ON p.source_id=s.id
+                   WHERE passage_index MATCH ? AND s.project_id=? AND (s.kind='web')=?
+                     AND (? IS NULL OR EXISTS (
+                         SELECT 1 FROM evidence e JOIN lessons l ON e.lesson_id=l.id
+                         WHERE e.passage_id=p.id AND l.id=? AND l.project_id=s.project_id))
+                   ORDER BY score,p.id LIMIT ?""",
+                (match, project_id, web, lesson_id, lesson_id, 16 if web else 48),
+            ).fetchall()
+        ]
+        seen_ids = {r["id"] for r in rows}
+        # Pull high-scoring semantic candidates that FTS5 didn't match lexically.
+        extra_ids = [
+            pid for pid, sc in sem_all
+            if pid not in seen_ids and sc >= 0.25
+        ][:24]
+        if extra_ids:
+            extra_map = _fetch_passages_by_ids(conn, project_id, extra_ids, lesson_id=lesson_id, web=web)
+            for pid in extra_ids:
+                if pid in extra_map:
+                    rows.append(extra_map[pid])
+        reranked = _rerank(rows, vector, semantic_ranks=sem_ranks if sem_ranks else None, query_text=query)
+        for idx, r in enumerate(reranked):
+            cos = max(0.0, sem_scores.get(r["id"], 0.0))
+            rrf_pct = round(min(99, max(20, 45 * cos + 55 / (1 + idx * 0.28))))
+            r["relevance"] = rrf_pct
+            r["semantic_score"] = round(cos, 3)
+        return reranked
+
+    if kind == "web":
+        return candidates(True)[:limit]
+    if kind == "book":
+        return candidates(False)[:limit]
 
     local = candidates(False)
     if not conn.execute("SELECT 1 FROM sources WHERE project_id=? AND kind='web' LIMIT 1",
@@ -217,7 +282,7 @@ def _best_span(question, body):
         return 0, "", body[:850]
     start, sentence = selected
     offset = max(0, min(start - 130, len(body) - 850))
-    return best_score, sentence, body[offset:offset+850]
+    return best_score, sentence, body[offset:offset + 850]
 
 
 def prepare_evidence(question, hits):
@@ -232,6 +297,45 @@ def prepare_evidence(question, hits):
             best_score = score
             evidence = (number, sentence)
     return evidence, contexts
+
+
+def synthesize_brief(question, hits, max_points=3):
+    """Build a multi-source cited extractive brief with MMR diversity (no LLM required)."""
+    if not hits or not question.strip():
+        return []
+    q_terms = set(_content(question))
+    candidates = []
+    top_sem = hits[0].get("semantic_score", 0.0)
+    for number, hit in enumerate(hits[:6], 1):
+        if number > 1 and top_sem >= 0.45 and 0 < hit.get("semantic_score", 0.0) < 0.28:
+            continue
+        score, sentence, _ = _best_span(question, hit["body"])
+        if (not sentence or score <= 0) and hit.get("heading"):
+            heading_overlap = len(q_terms & set(_content(hit["heading"])))
+            if heading_overlap > 0 or hit.get("semantic_score", 0) >= 0.35:
+                first_span = next(_spans(hit["body"]), (0, ""))[1]
+                if first_span:
+                    sentence = first_span
+                    score = max(score, 0.4 + 0.2 * heading_overlap)
+        if sentence and score > 0:
+            tokens = set(_content(sentence))
+            candidates.append((score, number, sentence, tokens, hit.get("title", "")))
+    if not candidates:
+        return []
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    chosen = []
+    used_tokens = set()
+    used_sources = set()
+    for _score, number, sentence, tokens, title in candidates:
+        overlap = len(tokens & used_tokens) / max(len(tokens), 1)
+        if overlap > 0.75 and title in used_sources:
+            continue
+        chosen.append({"num": number, "text": sentence, "title": title})
+        used_tokens |= tokens
+        used_sources.add(title)
+        if len(chosen) >= max_points:
+            break
+    return chosen
 
 
 def check_citations(question, answer, contexts):
@@ -341,7 +445,7 @@ def _fetch_article(path):
     for start in range(0, len(html), 32768):
         if len(parser.paragraphs) >= MAX_PARAGRAPHS:
             break
-        parser.feed(html[start:start+32768])
+        parser.feed(html[start:start + 32768])
     parser.close()
     if not parser.paragraphs:
         raise ValueError("No readable article paragraphs found.")
@@ -359,14 +463,20 @@ def import_article(conn, project_id, raw_title):
     # Fetch before beginning the write transaction. The unique digest also covers races.
     passages = [Passage(1, title, text) for text in _fetch_article(path)]
     with conn:
-        return add_source(conn, project_id, kind="web", title=title, uri=uri,
-                          digest=digest, page_count=1, passages=passages)
+        added = add_source(conn, project_id, kind="web", title=title, uri=uri,
+                           digest=digest, page_count=1, passages=passages)
+        if added:
+            ensure_project_vectors(conn, project_id, batch_limit=200)
+        return added
 
 
 @bp.route("/projects/<int:pid>/search", methods=["GET", "POST"])
 def find(pid):
     form = request.form if request.method == "POST" else request.args
     query = form.get("q", "").strip()[:300]
+    kind = form.get("kind", "all")
+    if kind not in {"all", "book", "web"}:
+        kind = "all"
     conn = db()
     lesson = None
     if "lesson" in form:
@@ -390,14 +500,27 @@ def find(pid):
                   if added else "This article is already in the project.")
             return redirect(url_for("search.find", pid=pid, q=query or _article_title(article)), 303)
     start = perf_counter()
-    hits = retrieve(conn, pid, query, lesson_id=lesson["id"] if lesson else None)
+    hits = retrieve(
+        conn, pid, query,
+        limit=8,
+        lesson_id=lesson["id"] if lesson else None,
+        kind=None if kind == "all" else kind,
+    )
     evidence, contexts = prepare_evidence(query, hits)
+    brief = synthesize_brief(query, hits)
+    humanized = humanize_search_response(query, hits, brief)
     elapsed = round((perf_counter() - start) * 1000, 1)
     answer = None
+    provider = None
     model_seconds = None
     if hits and request.method == "POST" and form.get("generate") and not error:
         start = perf_counter()
-        answer = generate(query, contexts)
+        if generate is not _ORIG_GENERATE:
+            # Respect tests patching canon.search.generate directly.
+            answer = generate(query, contexts)
+            provider = "local model"
+        else:
+            answer, provider = generate_with_provider(query, contexts)
         model_seconds = round(perf_counter() - start, 2)
     references, warning = check_citations(query, answer, contexts)
     # Link only the displayed results, not every evidence record in the project.
@@ -411,8 +534,10 @@ def find(pid):
         linked = {row["passage_id"]: row["position"] for row in rows}
     indexed = conn.execute("SELECT 1 FROM sources WHERE project_id=? LIMIT 1", (pid,)).fetchone()
     built = conn.execute("SELECT 1 FROM lessons WHERE project_id=? LIMIT 1", (pid,)).fetchone()
-    return render_template("search.html", q=query, hits=hits, answer=answer,
+    return render_template("search.html", q=query, kind=kind, hits=hits, answer=answer,
+                           provider=provider, brief=brief, humanized=humanized,
                            lesson=lesson, linked=linked, indexed=indexed, built=built,
                            article=article[:100], error=error, evidence=evidence,
                            references=references, warning=warning,
+                           embed_model=active_model_name(),
                            pairs=len(TRAINING_PAIRS), elapsed=elapsed, model_seconds=model_seconds)

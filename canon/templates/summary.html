@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Book Summary — {{summary.title}}{% endblock %}
+{% block content %}
+<style>
+  .sum-shell {max-width:74ch;margin:0 auto}
+  .sum-hero {border-bottom:2px solid #d7e3dc;padding-bottom:18px;margin-bottom:22px}
+  .sum-kicker {font-size:12px;text-transform:uppercase;letter-spacing:1.4px;color:var(--green);font-weight:700}
+  .sum-hero h1 {font-family:Georgia,"Times New Roman",serif;font-size:32px;margin:6px 0 8px}
+  .sum-meta {font-size:14px;color:var(--muted);display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .verify-badge {display:inline-block;background:#e4f3ea;color:#145238;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px}
+  .exec-card {background:#f6f9f6;border:1px solid var(--line);border-left:4px solid var(--green);border-radius:14px;padding:22px 24px;margin-bottom:24px}
+  .exec-card h2 {font-size:14px;text-transform:uppercase;letter-spacing:1px;color:var(--green);margin:0 0 10px}
+  .exec-card p {font-family:Georgia,"Times New Roman",serif;font-size:16.5px;line-height:1.75;color:#1a3029;margin:0}
+  .concepts {display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 24px}
+  .concept-pill {background:#eef4f1;color:#1f4c3f;border:1px solid #d2e3db;border-radius:999px;padding:4px 11px;font-size:13px}
+  .sec-card {background:white;border:1px solid var(--line);border-radius:14px;padding:22px 24px;margin-bottom:16px}
+  .sec-head {display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px;border-bottom:1px solid #edf2ef;padding-bottom:8px}
+  .sec-head h3 {font-family:Georgia,"Times New Roman",serif;font-size:20px;margin:0;color:#152c25}
+  .sec-pages {font-size:13px;color:var(--muted);white-space:nowrap}
+  .pt-list {margin:0;padding-left:18px;display:grid;gap:10px}
+  .pt-list li {font-family:Georgia,"Times New Roman",serif;font-size:15.5px;line-height:1.68;color:#213730}
+  .role-tag {font-family:system-ui,sans-serif;font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--green);font-weight:700;margin-right:6px}
+  .cite-tag {font-family:system-ui,sans-serif;font-size:12px;color:var(--muted)}
+</style>
+
+<div class="sum-shell">
+  <div class="row no-print" style="margin-bottom:14px">
+    <a class="soft" href="{{url_for('intake.library',pid=pid)}}" style="text-decoration:none;padding:7px 14px;border-radius:10px">← Library</a>
+    <a class="pill active" href="{{url_for('curriculum.book',pid=pid)}}">Open Master Textbook →</a>
+  </div>
+
+  <div class="sum-hero">
+    <div class="sum-kicker">Faithful Extractive Book Digest</div>
+    <h1>{{summary.title}}</h1>
+    <div class="sum-meta">
+      <span class="verify-badge">{{(summary.grounding_score * 100)|round|int}}% Source-Verified</span>
+      <span>{{summary.sections|length}} substantive sections</span>
+      <span>{{"{:,}".format(summary.word_count)}} substantive words</span>
+      {% if summary.kind != 'web' %}<span>{{summary.page_count}} pages</span>{% endif %}
+    </div>
+  </div>
+
+  <div class="exec-card">
+    <h2>Executive Synthesis (Page-Cited)</h2>
+    <p>{{summary.executive_summary or "No substantive body prose found."}}</p>
+  </div>
+
+  {% if summary.key_concepts %}
+  <div class="concepts" aria-label="Key concepts">
+    {% for c in summary.key_concepts %}
+    <span class="concept-pill">{{c}}</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% for sec in summary.sections %}
+  <section class="sec-card">
+    <div class="sec-head">
+      <h3>{{sec.heading}}</h3>
+      <span class="sec-pages">{{sec.page_label}}</span>
+    </div>
+    <ul class="pt-list">
+      {% for pt in sec.points %}
+      <li>
+        <span class="role-tag">{{pt.role}}</span>{{pt.text}}
+        <span class="cite-tag">({% if summary.kind=='web' %}Web{% else %}p. {{pt.page_no}}{% endif %})</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

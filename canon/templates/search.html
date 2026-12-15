@@ -19,6 +19,8 @@
   .extract blockquote {margin:14px 0;line-height:1.7}
   .extract .label {color:var(--green)}
   .extract details {margin-top:12px;color:var(--muted);font-size:13px}
+  .brief-list {margin:10px 0 0;padding-left:18px;color:#27443b}
+  .brief-list li {margin:6px 0;line-height:1.6}
   .result:target {border-color:var(--green);scroll-margin:18px}
   .model-note {margin:-4px 0 20px}
   @media(max-width:490px) {
@@ -42,13 +44,21 @@
   <a href="{{url_for('search.find',pid=pid,q=q)}}">Search all sources</a>
 </div>
 {% else %}
-<p class="intro">Enter a question or topic to find passages and check their sources.</p>
+<p class="intro">Hybrid semantic + keyword retrieval across your books and optional web context.</p>
 {% endif %}
 <form class="row bar search-bar" method="get" action="{{url_for('search.find',pid=pid)}}" role="search">
   {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
+  {% if kind != 'all' %}<input type="hidden" name="kind" value="{{kind}}">{% endif %}
   <input type="search" placeholder="Try retrieval practice" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
   <button>Search</button>
 </form>
+{% if q %}
+<div class="filter-tabs" style="margin:-14px 0 18px">
+  {% for k, label in [('all', 'All sources'), ('book', 'Books & notes'), ('web', 'Web supplements')] %}
+  <a class="pill {% if kind == k %}active{% endif %}" href="{{url_for('search.find', pid=pid, q=q, kind=k, lesson=lesson.id if lesson else None)}}">{{label}}</a>
+  {% endfor %}
+</div>
+{% endif %}
 {% if not lesson %}
 <details class="card search-tools" {% if error %}open{% endif %}>
   <summary>Add Wikipedia context</summary>
@@ -67,20 +77,41 @@
 </details>
 {% endif %}
 {% if hits %}
-{% if evidence %}
+{% if humanized %}
+<article class="card extract">
+  <div class="row">
+    <div class="label">Scientific synthesis</div>
+    <small>Hybrid search ({{embed_model.split('/')[-1]}}) · {{elapsed}} ms</small>
+  </div>
+  <p style="margin:10px 0 0;line-height:1.78;color:#1e3a32">{{humanized}}</p>
+  {% if evidence %}
+  {% set source = hits[evidence[0] - 1] %}
+  <div style="margin-top:14px;padding-top:12px;border-top:1px solid #d3e5d1">
+    <div class="label">Best matching excerpt</div>
+    <blockquote style="margin:8px 0">{{evidence[1]}}</blockquote>
+    <a href="#passage-{{evidence[0]}}">[{{evidence[0]}}] {{source.title}} · {% if source.kind == 'web' %}Wikipedia{% else %}p. {{source.page_no}}{% endif %} ↓</a>
+  </div>
+  {% endif %}
+  <details>
+    <summary>How did the model select this?</summary>
+    <p>3-way fusion combines SQLite FTS5 BM25 keywords, {{embed_model.split('/')[-1]}} dense embeddings, and character-trigram similarity.
+    A logistic sentence ranker trained on {{pairs}} example pairs then extracts the strongest supporting span.</p>
+    <p>This synthesis comes directly from your indexed sources. Open its citations to inspect the exact pages.</p>
+  </details>
+</article>
+{% elif evidence %}
 {% set source = hits[evidence[0] - 1] %}
 <article class="card extract">
   <div class="row">
     <div class="label">Best matching excerpt</div>
-    <small>Local search · {{elapsed}} ms</small>
+    <small>Hybrid search ({{embed_model.split('/')[-1]}}) · {{elapsed}} ms</small>
   </div>
   <blockquote>{{evidence[1]}}</blockquote>
   <a href="#passage-{{evidence[0]}}">[{{evidence[0]}}] {{source.title}} · {% if source.kind == 'web' %}Wikipedia{% else %}p. {{source.page_no}}{% endif %} ↓</a>
   <details>
     <summary>How did the model select this?</summary>
-    <p>SQLite finds keyword matches. Word and character similarity refine the order.
-    A model trained on {{pairs}} example pairs then compares sentences in the first four passages.
-    It scores matching terms, word order, sentence length and numbers.</p>
+    <p>3-way fusion combines SQLite FTS5 BM25 keywords, {{embed_model.split('/')[-1]}} dense embeddings, and character-trigram similarity.
+    A logistic sentence ranker trained on {{pairs}} example pairs then extracts the strongest supporting span.</p>
     <p>This excerpt comes directly from a source. Open its citation to check whether it answers your question.</p>
   </details>
 </article>
@@ -96,7 +127,8 @@
 </div>
 {% if answer %}
 <article class="card answer">
-  <h3>Local model · {{model_seconds}} s</h3><p>{{answer}}</p>
+  <div class="row"><h3>Local model · {{model_seconds}} s</h3>{% if provider %}<span class="count">{{provider}}</span>{% endif %}</div>
+  <p>{{answer}}</p>
   {% if warning %}<p role="alert"><strong>{{warning}}</strong></p>{% endif %}
   {% for n in references %}
   {% set ref = hits[n - 1] %}
@@ -104,17 +136,17 @@
   {% endfor %}
 </article>
 {% else %}
-<small class="model-note">Optional answers use up to four passages and require a local model server on port 8080.</small>
+<small class="model-note">Optional answers auto-detect llama-server (:8080) or Ollama (:11434) using up to four passages.</small>
 {% endif %}
 {% for h in hits %}
 <article class="card result {% if h.kind=='web' %}web{% endif %}" id="passage-{{loop.index}}">
   <div class="row">
     {% if h.kind=='web' %}
     <span class="source">[{{loop.index}}] Wikipedia contributors</span>
-    <span class="count">Web supplement</span>
+    <span class="row" style="gap:6px">{% if h.relevance %}<span class="count">{{h.relevance}}% match</span>{% endif %}<span class="count">Web supplement</span></span>
     {% else %}
     <span class="source">[{{loop.index}}] {{h.title}}</span>
-    <span class="count">p. {{h.page_no}}</span>
+    <span class="row" style="gap:6px">{% if h.relevance %}<span class="count">{{h.relevance}}% match</span>{% endif %}<span class="count">p. {{h.page_no}}</span></span>
     {% endif %}
   </div>
   <h3>{{h.heading}}</h3>

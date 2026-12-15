@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+{% block title %}Book{% endblock %}
+{% block content %}
+<style>
+  .book-shell {max-width:76ch;margin:0 auto}
+  .book-hero {border-bottom:2px solid #d7e3dc;padding-bottom:24px;margin-bottom:28px}
+  .book-kicker {font-size:12px;text-transform:uppercase;letter-spacing:1.6px;color:var(--green);font-weight:700}
+  .book-hero h1 {font-family:Georgia,"Times New Roman",serif;font-size:38px;letter-spacing:-.5px;margin:8px 0 8px}
+  .book-sub {font-family:Georgia,"Times New Roman",serif;font-style:italic;font-size:16px;color:#395249;margin:0 0 8px}
+  .book-meta {font-size:14px;color:var(--muted)}
+  .book-toc {background:#f6f9f6;border:1px solid var(--line);border-radius:14px;padding:20px 24px;margin-bottom:28px}
+  .book-toc h2 {font-size:15px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:12px}
+  .book-toc ol {margin:0;padding-left:20px;display:grid;gap:6px}
+  .chapter {background:white;border:1px solid var(--line);border-radius:16px;padding:34px 36px;margin-bottom:28px;box-shadow:0 2px 10px #164f4308}
+  .chapter-label {font-size:12px;text-transform:uppercase;letter-spacing:1.5px;color:var(--green);font-weight:700}
+  .chapter h2 {font-family:Georgia,"Times New Roman",serif;font-size:27px;line-height:1.25;margin:6px 0 6px;color:#142b24}
+  .chapter-sub {font-size:14px;color:var(--muted);font-style:italic;margin-bottom:18px}
+  .sec-title {font-family:Georgia,"Times New Roman",serif;font-size:20px;margin:22px 0 10px;color:#16392f;border-bottom:1px solid #e7efe9;padding-bottom:5px}
+  .chapter-prose p, .intro-prose p {font-family:Georgia,"Times New Roman",serif;font-size:17px;line-height:1.82;color:#1d322b;margin:0 0 15px;text-align:left}
+  .intro-prose p:first-of-type::first-letter, .chapter-prose > p:first-of-type::first-letter {font-size:2.6em;float:left;line-height:.88;padding-right:8px;padding-top:4px;color:var(--green);font-weight:700}
+  .other-books {background:#f8faf8;border:1px solid #c5d3ca;border-radius:10px;padding:14px 18px;margin:18px 0}
+  .other-books-hdr {font-size:11.5px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:#27443b;margin-bottom:4px}
+  .other-books-sub {display:block;font-size:12px;color:var(--muted);margin-bottom:10px}
+  .other-books ul {margin:0;padding-left:16px;display:grid;gap:8px;font-size:14px;line-height:1.58;color:#223831}
+  .diff-box {background:#f2f5f7;border-left:4px solid #325d79;border-radius:0 10px 10px 0;padding:14px 18px;margin:18px 0}
+  .diff-hdr {font-size:11.5px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;color:#254961;margin-bottom:4px}
+  .diff-axis {font-size:13px;font-style:italic;color:#3d5666;margin-bottom:8px}
+  .diff-box ul {margin:0 0 8px;padding-left:16px;font-size:14px;line-height:1.55;color:#1e313d;display:grid;gap:5px}
+  .diff-synth {margin:0;font-size:14px;font-weight:600;color:#183344}
+  .try-box {border:1px solid #163d33;border-radius:10px;overflow:hidden;margin:18px 0;background:#eef5f1}
+  .try-hdr {background:#163d33;color:white;font-size:12px;text-transform:uppercase;letter-spacing:1.2px;font-weight:700;padding:8px 14px}
+  .try-body {padding:12px 16px;font-size:14.5px;line-height:1.65;color:#18332b;margin:0}
+  .callout {background:#eef6f0;border-left:4px solid var(--green);border-radius:0 12px 12px 0;padding:16px 20px;margin:22px 0}
+  .callout strong {display:block;font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--green);margin-bottom:5px}
+  .callout p {margin:0;color:#1b392f;font-size:15px;line-height:1.65}
+  .cross-note {font-size:13px;color:var(--muted);margin:14px 0 0;font-style:italic}
+  .chapter-review {margin-top:20px;padding-top:14px;border-top:1px solid var(--line)}
+  .chapter-review h3,.chapter-refs h3 {font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin:0 0 8px}
+  .chapter-review ul {margin:0;padding-left:18px;color:#27443b;font-size:14px;line-height:1.65;display:grid;gap:5px}
+  .chapter-refs {margin-top:16px;padding-top:14px;border-top:1px dashed var(--line);font-size:13px;color:var(--muted)}
+  .chapter-refs ul {margin:4px 0 0;padding-left:18px}
+  .glossary-grid {display:grid;gap:10px}
+  .glossary-item {font-size:14.5px;line-height:1.6;color:#20362f}
+  .index-cols {columns:2;column-gap:24px;font-size:13.5px;line-height:1.7}
+  @media(max-width:640px) {.chapter{padding:22px 18px}.chapter-prose p{font-size:16px}.index-cols{columns:1}}
+  @media print {
+    aside, header, .no-print {display:none !important}
+    main {margin:0 !important}
+    section {max-width:100% !important;padding:0 !important}
+    .chapter {border:none;box-shadow:none;padding:12px 0}
+  }
+</style>
+
+<div class="book-shell">
+  {% if chapters %}
+  <div class="book-hero">
+    <div class="row no-print" style="margin-bottom:12px">
+      <div class="book-kicker">Authored Scientific Edition</div>
+      <div class="row" style="gap:10px;flex-wrap:wrap">
+        <a class="pill active" href="{{url_for('curriculum.export_book_pdf',pid=pid)}}">Download Typeset PDF ↓</a>
+        <a class="soft" href="{{url_for('curriculum.export_book',pid=pid)}}" style="text-decoration:none;padding:8px 14px;border-radius:10px">Download Book (.md) ↓</a>
+        <button class="soft" type="button" onclick="window.print()">Print Page</button>
+      </div>
+    </div>
+    <h1>{{g.project.name}}</h1>
+    {% if book_plan and book_plan.subtitle %}<p class="book-sub">{{book_plan.subtitle}}</p>{% endif %}
+    <div class="book-meta">
+      {{book_summaries|length}} book digest{{'s' if book_summaries|length != 1}} · {{chapters|length}} chapters · {{(avg_grounding * 100)|round|int}}% Source-Verified · ~{{read_mins}} min read ({{'{:,}'.format(total_words)}} words)
+    </div>
+  </div>
+
+  {% if introduction and introduction.paragraphs %}
+  <article class="chapter" id="introduction">
+    <div class="chapter-label">Front Matter</div>
+    <h2>Introduction{% if introduction.hook_title %}: {{introduction.hook_title}}{% endif %}</h2>
+    <div class="intro-prose">
+      {% for para in introduction.paragraphs %}<p>{{para}}</p>{% endfor %}
+    </div>
+    {% if introduction.arcs %}
+    <div class="chapter-review">
+      <h3>Three-Step Learning Arc</h3>
+      <ul>
+        {% for arc in introduction.arcs %}
+        <li><strong>{{arc.name}}</strong> ({{arc.chapter_range}}): {{arc.summary}}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </article>
+  {% endif %}
+
+  {% if book_summaries %}
+  <section class="book-toc" aria-label="Part I: Per-Book Digests" style="margin-bottom:24px">
+    <h2>Part I · Per-Book Executive Digests</h2>
+    <div style="display:grid;gap:14px">
+      {% for bs in book_summaries %}
+      <div style="background:white;border:1px solid var(--line);border-radius:12px;padding:16px 18px">
+        <div class="row" style="margin-bottom:6px">
+          <strong style="font-family:Georgia,serif;font-size:17px;color:#142b24">{{loop.index}}. {{bs.title}}</strong>
+          <a class="soft" href="{{url_for('intake.source_summary',pid=pid,sid=bs.source_id)}}" style="text-decoration:none;font-size:12px;padding:3px 9px;border-radius:8px">Full Digest →</a>
+        </div>
+        <p style="font-family:Georgia,serif;font-size:14.5px;line-height:1.65;color:#213730;margin:0 0 8px">{{bs.executive_summary}}</p>
+        {% if bs.key_concepts %}<div style="font-size:12px;color:var(--muted)">Concepts: {{bs.key_concepts[:6]|join(' · ')}}</div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <nav class="book-toc" aria-label="Part II: Table of contents">
+    <h2>Part II · Unified Master Textbook — Contents</h2>
+    <ol>
+      {% for ch in chapters %}
+      <li>
+        {% if ch.kicker %}<small style="display:inline;color:var(--green);font-weight:700">[{{ch.kicker}}]</small> {% endif %}
+        <a href="#chapter-{{ch.chapter_no}}">{{ch.title}}</a>
+        <small style="display:inline">({{ch.source_count}} source{{'s' if ch.source_count != 1}} · {{ch.sections|length}} section{{'s' if ch.sections|length != 1}})</small>
+      </li>
+      {% endfor %}
+    </ol>
+  </nav>
+
+  {% for ch in chapters %}
+  <article class="chapter" id="chapter-{{ch.chapter_no}}">
+    <div class="row">
+      <div class="chapter-label">{% if ch.kicker %}{{ch.kicker}} · {% endif %}Chapter {{ch.chapter_no}}</div>
+      <small style="color:#145238;font-weight:700">{{(ch.grounding_score * 100)|round|int}}% grounded</small>
+    </div>
+    <h2>{{ch.title}}</h2>
+    <div class="chapter-sub">{{ch.subtitle}}</div>
+    {% if ch.action_contexts %}
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin:-10px 0 18px">
+      {% for ctx in ch.action_contexts %}
+      <span style="font-size:12px;background:#eef5f1;color:#214f41;border:1px solid #d4e4dc;border-radius:999px;padding:2px 9px">{{ctx}}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if ch.sections %}
+      {% for sec in ch.sections %}
+      <div class="chapter-prose">
+        {% if ch.sections|length > 1 or sec.title.casefold() != ch.title.casefold() %}
+        <h3 class="sec-title">{{sec.title}}</h3>
+        {% endif %}
+        {% for para in sec.paragraphs %}<p>{{para}}</p>{% endfor %}
+      </div>
+
+      {% if sec.from_other_books %}
+      <aside class="other-books">
+        <div class="other-books-hdr">From the Other Books</div>
+        <small class="other-books-sub">Converging evidence from companion sources</small>
+        <ul>
+          {% for ob in sec.from_other_books %}
+          <li><strong>{{ob.book}}:</strong> “{{ob.quote}}” <span style="color:var(--muted)">({{ob.page}})</span></li>
+          {% endfor %}
+        </ul>
+      </aside>
+      {% endif %}
+
+      {% if sec.where_books_differ %}
+      <aside class="diff-box">
+        <div class="diff-hdr">Where the Books Differ</div>
+        <div class="diff-axis">{{sec.where_books_differ.axis}}</div>
+        <ul>
+          {% for pos in sec.where_books_differ.positions %}
+          <li><strong>{{pos.tag}}:</strong> {{pos.stance}}</li>
+          {% endfor %}
+        </ul>
+        <p class="diff-synth">{{sec.where_books_differ.synthesis}}</p>
+      </aside>
+      {% endif %}
+
+      {% for ex in sec.exercises %}
+      <aside class="try-box">
+        <div class="try-hdr">Now You Try! · {{ex.title}}</div>
+        <p class="try-body">{{ex.body}}</p>
+      </aside>
+      {% endfor %}
+      {% endfor %}
+    {% else %}
+      <div class="chapter-prose">
+        {% for para in ch.paragraphs %}<p>{{para}}</p>{% endfor %}
+      </div>
+    {% endif %}
+
+    {% if ch.callout %}
+    <aside class="callout">
+      <strong>Core Scientific Principle</strong>
+      <p>{{ch.callout}}</p>
+    </aside>
+    {% endif %}
+
+    {% if ch.cross_note %}
+    <p class="cross-note">{{ch.cross_note}}</p>
+    {% endif %}
+
+    {% if ch.summary_points %}
+    <div class="chapter-review">
+      <h3>Chapter Summary</h3>
+      <ul>{% for pt in ch.summary_points %}<li>{{pt}}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    {% if ch.questions %}
+    <div class="chapter-review">
+      <h3>Inquiry &amp; Review</h3>
+      <ul>{% for q in ch.questions %}<li>{{q}}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    <div class="chapter-refs">
+      <h3>Grounded References</h3>
+      <ul>
+        {% for ref in ch.citations %}
+        <li>{{ref.title}} · {% if ref.kind=='web' %}{% if ref.web_url %}<a href="{{ref.web_url}}" target="_blank" rel="noopener noreferrer">{{ref.web_url}}</a>{% else %}Web source{% endif %}{% else %}p. {{ref.page_no}}{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </div>
+  </article>
+  {% endfor %}
+
+  {% if conclusion and conclusion.passages %}
+  <article class="chapter" id="conclusion">
+    <div class="chapter-label">Synthesis</div>
+    <h2>Conclusion</h2>
+    <div class="chapter-prose">
+      {% for p in conclusion.passages %}
+      <p>{{p.text}} <span style="color:var(--muted);font-size:14px">({{p.source}}, {{p.page}})</span></p>
+      {% endfor %}
+    </div>
+  </article>
+  {% endif %}
+
+  {% if glossary %}
+  <section class="chapter" id="glossary">
+    <div class="chapter-label">Reference Apparatus</div>
+    <h2>Glossary</h2>
+    <div class="glossary-grid">
+      {% for item in glossary %}
+      <div class="glossary-item"><strong>{{item.term}}</strong> — {{item.definition}} <span style="color:var(--muted);font-size:13px">({{item.source}}, {{item.page}})</span></div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if index_terms %}
+  <section class="chapter" id="index">
+    <div class="chapter-label">Reference Apparatus</div>
+    <h2>Subject Index</h2>
+    <div class="index-cols">
+      {% for item in index_terms %}
+      <div><strong>{{item.term}}</strong> — {% for c in item.chapters %}<a href="#chapter-{{c}}">Ch. {{c}}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% elif sources %}
+  <div class="card empty">
+    Your library has {{sources}} source(s). <a href="{{url_for('curriculum.show',pid=pid)}}">Build the curriculum</a> to generate your authored book.
+  </div>
+  {% else %}
+  <div class="card empty">
+    Upload PDFs or notes in the <a href="{{url_for('intake.library',pid=pid)}}">Library</a> first, then open Book view to read your synthesized edition.
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

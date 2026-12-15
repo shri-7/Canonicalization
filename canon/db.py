@@ -57,7 +57,76 @@ def add_source(conn, project_id, *, kind, title, digest, page_count, passages, u
 
 def list_sources(conn, project_id):
     return conn.execute(
-        """SELECT s.*,count(p.id) AS chunks,count(DISTINCT p.page_no) AS readable
+        """SELECT s.*,count(p.id) AS chunks,count(DISTINCT p.page_no) AS readable,
+                  coalesce(sum(length(p.body) - length(replace(p.body, ' ', '')) + 1), 0) AS words
            FROM sources s JOIN passages p ON p.source_id=s.id
            WHERE s.project_id=? GROUP BY s.id ORDER BY s.id DESC""", (project_id,)
+    ).fetchall()
+
+
+def delete_source(conn, project_id, source_id):
+    cur = conn.execute("DELETE FROM sources WHERE id=? AND project_id=?", (source_id, project_id))
+    if cur.rowcount:
+        conn.execute("DELETE FROM lessons WHERE project_id=?", (project_id,))
+        return True
+    return False
+
+
+def save_vectors(conn, model, rows):
+    """Persist L2-normalized float32 vector bytes for passages."""
+    conn.executemany(
+        "INSERT OR REPLACE INTO passage_vectors(passage_id,model,dims,vector) VALUES(?,?,?,?)",
+        ((pid, model, dims, blob) for pid, dims, blob in rows),
+    )
+
+
+def project_stats(conn, project_id):
+    row = conn.execute(
+        """SELECT count(DISTINCT s.id) AS sources,
+                  count(p.id) AS passages,
+                  count(pv.passage_id) AS embedded,
+                  coalesce(sum(length(p.body) - length(replace(p.body, ' ', '')) + 1), 0) AS words
+           FROM sources s
+           LEFT JOIN passages p ON p.source_id=s.id
+           LEFT JOIN passage_vectors pv ON pv.passage_id=p.id
+           WHERE s.project_id=?""",
+        (project_id,),
+    ).fetchone()
+    lessons = conn.execute("SELECT count(*) FROM lessons WHERE project_id=?", (project_id,)).fetchone()[0]
+    return {
+        "sources": row["sources"],
+        "passages": row["passages"],
+        "embedded": row["embedded"],
+        "words": row["words"],
+        "lessons": lessons,
+    }
+
+
+def save_book_summary(conn, source_id, *, executive_summary, sections_text, key_concepts, grounding_score, word_count):
+    conn.execute(
+        """INSERT OR REPLACE INTO book_summaries
+           (source_id, executive_summary, sections_text, key_concepts, grounding_score, word_count)
+           VALUES (?,?,?,?,?,?)""",
+        (source_id, executive_summary, sections_text, key_concepts, grounding_score, word_count),
+    )
+
+
+def get_book_summary(conn, project_id, source_id):
+    return conn.execute(
+        """SELECT bs.*, s.title, s.kind, s.uri, s.page_count
+           FROM book_summaries bs
+           JOIN sources s ON s.id = bs.source_id
+           WHERE s.project_id = ? AND s.id = ?""",
+        (project_id, source_id),
+    ).fetchone()
+
+
+def list_book_summaries(conn, project_id):
+    return conn.execute(
+        """SELECT bs.*, s.title, s.kind, s.uri, s.page_count
+           FROM book_summaries bs
+           JOIN sources s ON s.id = bs.source_id
+           WHERE s.project_id = ?
+           ORDER BY s.id""",
+        (project_id,),
     ).fetchall()

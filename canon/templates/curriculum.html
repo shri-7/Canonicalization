@@ -7,26 +7,46 @@
   .lesson .count {white-space:nowrap}
   .lesson article:target {background:#f0f7f1;border:1px solid #a1c6af;border-radius:12px;padding:14px;scroll-margin:40px}
   .lesson .actions {margin-top:16px;justify-content:space-between}
+  .tags {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .tag {background:#eef4ef;color:#27594b;font-size:12px;border-radius:6px;padding:2px 8px;font-weight:550}
+  .review-box {margin-top:14px;padding:12px 14px;background:#fafbf7;border:1px solid var(--line);border-radius:10px;font-size:14px}
+  .review-box ul {margin:6px 0 0;padding-left:18px;color:#344e46}
 </style>
 <div class="row"><h1>Curriculum</h1>
 {% if sources %}<form method="post"><button>{{'Rebuild' if lessons else 'Build'}} outline</button></form>
 {% else %}<a href="{{url_for('intake.library',pid=pid)}}">Add books →</a>{% endif %}</div>
-<p class="intro">Lessons follow source order. Open any lesson to compare the evidence or ask a question.</p>
+<p class="intro">Lessons merge equivalent concepts across sources while preserving opposing claims and page citations.</p>
 {% if lessons %}
 <div class="row subtitle">
-  <h2>{{lessons|length}} lessons · {{sources}} sources</h2>
-  <a href="{{url_for('curriculum.export',pid=pid)}}">Download Markdown ↓</a>
+  <h2>{{lessons|length}} lessons · {{sources}} sources{% if cross_source %} · {{cross_source}} cross-source{% endif %}</h2>
+  <div class="row" style="gap:14px">
+    <a class="pill active" href="{{url_for('curriculum.book',pid=pid)}}">Read as Authored Book →</a>
+    <a href="{{url_for('curriculum.export_flashcards',pid=pid)}}">Flashcards CSV ↓</a>
+    <a href="{{url_for('curriculum.export',pid=pid)}}">Download Markdown ↓</a>
+  </div>
+</div>
+<div style="margin-bottom:18px">
+  <input type="search" id="lesson-filter" placeholder="Filter lessons by topic or keyword…" aria-label="Filter lessons">
 </div>
 {% for lesson in lessons %}
-<details class="card lesson" id="lesson-{{lesson.id}}">
+<details class="card lesson" id="lesson-{{lesson.id}}" data-filter="{{(lesson.title ~ ' ' ~ (lesson.keywords|join(' ')))|lower}}">
   <summary>{{loop.index}}. {{lesson.title}}
     <span class="count">{{lesson.source_count}} source{{'s' if lesson.source_count != 1}}</span>
-    <p>{{lesson.study_point}}</p>
+    <p>{{lesson.summary or lesson.study_point}}</p>
+    {% if lesson.keywords %}
+    <div class="tags">{% for kw in lesson.keywords %}<span class="tag">{{kw}}</span>{% endfor %}</div>
+    {% endif %}
   </summary>
   <div class="actions">
     <a href="#source-{{lesson.source.passage_id}}">Study point · {{lesson.source.title}} · {% if lesson.source.kind=='web' %}Web{% else %}p. {{lesson.source.page_no}}{% endif %} ↓</a>
     <a href="{{url_for('search.find',pid=pid,lesson=lesson.id,q=lesson.title)}}">Search this lesson →</a>
   </div>
+  {% if lesson.questions %}
+  <div class="review-box">
+    <div class="label">Active recall prompts</div>
+    <ul>{% for q in lesson.questions %}<li>{{q}}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
   {% for ref in lesson.refs %}
   <article id="source-{{ref.passage_id}}">
     <div class="label">{{ref.title}} ·
@@ -49,6 +69,15 @@
   }
   window.addEventListener('hashchange', showEvidence);
   showEvidence();
+  const filterInput = document.getElementById('lesson-filter');
+  if (filterInput) {
+    filterInput.addEventListener('input', () => {
+      const term = filterInput.value.trim().toLowerCase();
+      for (const el of document.querySelectorAll('.lesson')) {
+        el.style.display = !term || el.dataset.filter.includes(term) ? '' : 'none';
+      }
+    });
+  }
 </script>
 {% elif sources %}
 <div class="card empty">Your library has {{sources}} sources. Build the outline to group topics and attach their passages.</div>
