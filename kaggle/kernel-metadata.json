@@ -1,0 +1,15 @@
+{
+  "id": "kushal675y/knowledge-canon-gpu-worker",
+  "title": "Knowledge Canon GPU Worker",
+  "code_file": "kaggle_gpu_worker.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
