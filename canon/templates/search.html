@@ -1,20 +1,91 @@
 {% extends "base.html" %}
 {% block title %}Search{% endblock %}
 {% block content %}
+<style>
+  .search-tools summary {color:var(--green)}
+  .search-tools .bar {margin:8px 0 12px}
+  .search-tools button,.search-bar button {white-space:nowrap}
+  .search-tools label {display:block;margin-top:18px;font-weight:600}
+  .search-tools [role=alert] {color:#923715;margin-top:12px}
+  .result .row {gap:6px}
+  .result .source {color:var(--green);font-size:14px;font-weight:600}
+  .result p {line-height:1.7;color:#344e46}
+  .result h3 {margin:12px 0 6px}
+  .result.web {border-left:4px solid #d7a44c}
+  .result.web .count {background:#fff2d9;color:#79581d}
+  .result.web small {margin-top:14px}
+  .answer p {white-space:pre-line}
+  .model-note {margin:-4px 0 20px}
+  @media(max-width:490px) {
+    .search-tools .bar {flex-wrap:wrap}
+    .search-tools button {width:100%}
+  }
+</style>
 <h1>Search</h1>
-<p class="intro">Find evidence in this project. Each result links a passage to its source.</p>
-<form class="row bar" method="get">
-<input type="search" placeholder="Try retrieval practice" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
-<button>Search</button>
+<p class="intro">Enter a question or topic to find passages and check their sources.</p>
+<form class="row bar search-bar" method="get" action="{{url_for('search.find',pid=pid)}}" role="search">
+  <input type="search" placeholder="Try retrieval practice" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
+  <button>Search</button>
 </form>
+<details class="card search-tools" {% if error %}open{% endif %}>
+  <summary>Add Wikipedia context</summary>
+  <p>Only the title you enter below goes to English Wikipedia. Your books and search stay on this device.</p>
+  <form method="post" action="{{url_for('search.find',pid=pid)}}" id="wiki-import">
+    <input type="hidden" name="q" value="{{q}}">
+    <input type="hidden" name="import_wiki" value="1">
+    <label for="article">Exact article title</label>
+    <div class="row bar">
+      <input type="text" id="article" name="article" value="{{article}}" maxlength="100" placeholder="e.g. Working memory" required>
+      <button class="soft">Import excerpts</button>
+    </div>
+    <small>Stores up to 12 introductory passages in this project. Adding a source clears the current outline. You can rebuild it in Curriculum.</small>
+    {% if error %}<p role="alert">{{error}}</p>{% endif %}
+  </form>
+</details>
 {% if hits %}
-<div class="row subtitle"><h2>Top passages</h2>
-<form method="post"><input type="hidden" name="q" value="{{q}}"><button name="generate" value="1" class="soft">Ask local model</button></form></div>
-{% if answer %}<article class="card answer"><h3>Local model · verify citations</h3><p>{{answer}}</p></article>
-{% else %}<p>Optional answers require llama-server on this computer, port 8080.</p>{% endif %}
-{% for h in hits %}<article class="card">
-<div class="label">[{{loop.index}}] {{h.title}} · {% if h.uri %}<a href="{{h.uri}}" rel="noreferrer">Web ↗</a>{% else %}p. {{h.page_no}}{% endif %}</div>
-<h3>{{h.heading}}</h3><p>{{h.body}}</p></article>{% endfor %}
-{% elif q %}<div class="card empty">No matching passages. Check the library or try another keyword.</div>
-{% else %}<div class="card empty">Search by topic, term or question to see cited passages.</div>{% endif %}
+<div class="row subtitle">
+  <h2>Top passages <span class="count">{{hits|length}}</span></h2>
+  <form method="post" action="{{url_for('search.find',pid=pid)}}" id="ask">
+    <input type="hidden" name="q" value="{{q}}">
+    <input type="hidden" name="generate" value="1">
+    <button class="soft">Ask local model</button>
+  </form>
+</div>
+{% if answer %}
+<article class="card answer"><h3>Local model · verify citations</h3><p>{{answer}}</p></article>
+{% else %}
+<small class="model-note">Optional answers use up to four passages and require llama-server on port 8080.</small>
+{% endif %}
+{% for h in hits %}
+<article class="card result {% if h.kind=='web' %}web{% endif %}" id="passage-{{loop.index}}">
+  <div class="row">
+    {% if h.kind=='web' %}
+    <span class="source">[{{loop.index}}] Wikipedia contributors</span>
+    <span class="count">Web supplement</span>
+    {% else %}
+    <span class="source">[{{loop.index}}] {{h.title}}</span>
+    <span class="count">p. {{h.page_no}}</span>
+    {% endif %}
+  </div>
+  <h3>{{h.heading}}</h3>
+  <p>{{h.body}}</p>
+  {% if h.kind=='web' %}
+  <small>Excerpt from <a href="{{h.uri}}" target="_blank" rel="noopener noreferrer">{{h.uri}} ↗</a></small>
+  {% endif %}
+</article>
+{% endfor %}
+{% elif q %}
+<div class="card empty">No matching passages. Try a shorter phrase or <a href="{{url_for('intake.library',pid=pid)}}">check the library</a>.</div>
+{% else %}
+<div class="card empty">Search your <a href="{{url_for('intake.library',pid=pid)}}">library</a> to see page citations and any matching web excerpts.</div>
+{% endif %}
+<script>
+  for (const form of document.querySelectorAll('#wiki-import, #ask')) {
+    form.addEventListener('submit', () => {
+      const button = form.querySelector('button');
+      button.disabled = true;
+      button.textContent = form.id === 'ask' ? 'Generating…' : 'Importing…';
+    });
+  }
+</script>
 {% endblock %}
