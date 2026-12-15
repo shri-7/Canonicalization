@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}My books{% endblock %}
+{% block content %}
+<div class="row"><h1>My books</h1><a class="primary" href="{{url_for('intake.library',pid=pid)}}">Select books</a></div>
+<p class="intro">Saved summaries, study books and training runs in this project.</p>
+{% if runs %}
+<div class="shelf">
+{% for run in runs %}
+<a class="volume" href="{{url_for('editions.reader',pid=pid,job=run.id)}}">
+<div><small>{{run.created_at}} UTC · {{'Kaggle' if run.engine=='kaggle' else 'This device'}}</small>
+<strong>{{ {'summary':'Summary','book':'Study book','experiment':'Ranker evaluation'}[run.mode] }}{% if run.titles %} · {{run.titles}}{% endif %}</strong></div>
+<span class="pill {{'active' if run.state=='ready'}}">{{run.state|capitalize}} →</span></a>
+{% endfor %}
+</div>
+{% else %}<div class="card empty">Select books in the Library to create your first edition.</div>{% endif %}
+<p class="extras"><a href="{{url_for('curriculum.book',pid=pid)}}">Full project textbook →</a> &nbsp; Includes all sources and comparisons.</p>
+<div class="card compute" id="compute">
+<div class="row">
+<div><h2>Kaggle</h2><small id="quota" role="status">Checking your account…</small></div>
+<button type="button" class="soft" id="retry">Refresh connection</button>
+</div>
+<p>Your device finds sentences and keeps the original pages. Kaggle ranks numeric features in a private notebook. You can remove it from your Kaggle account after the run.</p>
+<details id="setup"><summary>Connect an account</summary>
+<p>In your project environment, run <code>python -m pip install -r requirements-kaggle.txt</code> followed by <code>kaggle auth login</code>. Sign in through the browser, then refresh the connection here.</p>
+<a href="https://www.kaggle.com/settings" target="_blank" rel="noopener">Check GPU access on Kaggle ↗</a>
+</details>
+<hr>
+<h3>Test sentence ranking</h3>
+<p>Request a GPU to train on 12 example pairs and test on 6 more. If CUDA is unavailable, Kaggle uses CPU. This private run leaves your books and active model untouched.</p>
+<form method="post" action="{{url_for('editions.create',pid=pid)}}">
+<input type="hidden" name="mode" value="experiment"><input type="hidden" name="engine" value="kaggle">
+<input type="hidden" name="consent" value="yes">
+<button id="gpu-test" disabled>Run private test</button>
+</form>
+</div>
+{% endblock %}

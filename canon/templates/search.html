@@ -62,7 +62,7 @@
 {% if not lesson %}
 <details class="card search-tools" {% if error %}open{% endif %}>
   <summary>Add Wikipedia context</summary>
-  <p>Only the title you enter below goes to English Wikipedia. Your books and search stay on this device.</p>
+  <p>Only the title you enter below goes to English Wikipedia. The optional remote embedding service, if configured separately, receives text for indexing and search.</p>
   <form method="post" action="{{url_for('search.find',pid=pid)}}" id="wiki-import">
     <input type="hidden" name="q" value="{{q}}">
     <input type="hidden" name="import_wiki" value="1">
@@ -122,12 +122,12 @@
     {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
     <input type="hidden" name="q" value="{{q}}">
     <input type="hidden" name="generate" value="1">
-    <button class="soft">Ask local model</button>
+    <button class="soft">Ask model</button>
   </form>
 </div>
 {% if answer %}
 <article class="card answer">
-  <div class="row"><h3>Local model · {{model_seconds}} s</h3>{% if provider %}<span class="count">{{provider}}</span>{% endif %}</div>
+  <div class="row"><h3>Model answer · {{model_seconds}} s</h3>{% if provider %}<span class="count">{{provider}}</span>{% endif %}</div>
   <p>{{answer}}</p>
   {% if warning %}<p role="alert"><strong>{{warning}}</strong></p>{% endif %}
   {% for n in references %}
@@ -136,7 +136,7 @@
   {% endfor %}
 </article>
 {% else %}
-<small class="model-note">Optional answers auto-detect llama-server (:8080) or Ollama (:11434) using up to four passages.</small>
+<small class="model-note">This sends your question and up to four excerpts to the configured model. An optional remote provider takes priority over local models.</small>
 {% endif %}
 {% for h in hits %}
 <article class="card result {% if h.kind=='web' %}web{% endif %}" id="passage-{{loop.index}}">

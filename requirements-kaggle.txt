@@ -1,0 +1,3 @@
+# Optional, needed only for authenticated private batch runs.
+kaggle==2.2.5
+six>=1.16

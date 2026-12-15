@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 286 148" fill="none">
+  <defs>
+    <linearGradient id="light" x2="0" y2="1">
+      <stop stop-color="#ffd08a" stop-opacity=".45"/><stop offset="1" stop-color="#ffc882" stop-opacity=".02"/>
+    </linearGradient>
+    <linearGradient id="brass">
+      <stop stop-color="#f6b569"/><stop offset="1" stop-color="#ffdd9d"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="145" cy="131" rx="127" ry="6" fill="#141427" opacity=".32"/>
+  <path d="M161 23L22 117l148 14 13-88Z" fill="url(#light)"/>
+  <g stroke="#28223c" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M221 127l24-65-56-37" stroke="#5c5184" stroke-width="9"/>
+    <path d="M219 126l24-64-56-37" stroke="#c7b6f1" stroke-width="4"/>
+    <circle cx="245" cy="62" r="7" fill="#edab69"/>
+    <path d="M197 131q0-12 22-12t25 12z" fill="#9885c9"/>
+    <g transform="rotate(32 172 35)">
+      <circle cx="172" cy="47" r="10" fill="#fff2c1"/>
+      <rect x="162" y="6" width="20" height="19" rx="6" fill="#e89858"/>
+      <path d="M141 46Q147 16 172 16T203 46Z" fill="url(#brass)"/>
+      <path d="M151 39q4-11 13-14" stroke="#fff3c0"/>
+    </g>
+    <path d="M44 110h114q-6 11 0 21H44q-13-11 0-21Z" fill="#90caba"/>
+    <path d="M74 114h82v13H74q-6-7 0-13Z" fill="#ffebc0"/>
+    <path d="M64 89h103q8 11 0 20H64Q52 99 64 89Z" fill="#e99072"/>
+    <path d="M96 93h73v12H96q-6-6 0-12Z" fill="#ffe4ba"/>
+    <g transform="rotate(-6 141 87)">
+      <path d="M35 62h110q-5 13 0 25H35q-13-13 0-25Z" fill="#a390da"/>
+      <path d="M65 67h78v15H65q-7-7 0-15Z" fill="#fff1d6"/>
+      <path d="M113 75h12v21l-6-5-6 5Z" fill="#f4ad60" stroke-width="1.5"/>
+      <path d="M40 68v13m6-13v13" stroke="#f2d7b3" stroke-width="2"/>
+    </g>
+    <path d="M53 116v9m19-30v8" stroke="#ffedd2"/>
+  </g>
+  <path d="M80 16q0 11 10 11-10 0-10 11 0-11-10-11 10 0 10-11M198 67q0 8 7 8-7 0-7 8 0-8-7-8 7 0 7-8M26 48q0 7 7 7-7 0-7 7 0-7-7-7 7 0 7-7" fill="#ffcf89"/>
+  <g fill="#b6a2e4"><circle cx="112" cy="45" r="2"/><circle cx="54" cy="51" r="2"/><circle cx="260" cy="29" r="2.5"/></g>
+</svg>

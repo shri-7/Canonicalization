@@ -9,7 +9,7 @@ from flask import Blueprint, abort, flash, g, redirect, render_template, request
 from pypdf import PdfReader
 
 from .db import Passage, add_source, db, delete_source, list_sources, project_stats
-from .embeddings import active_model_name, ensure_project_vectors
+from .embeddings import active_model_name, ensure_project_vectors, remote_embed_url
 from .summarizer import ensure_project_summaries, summarize_source
 
 bp = Blueprint("intake", __name__)
@@ -460,14 +460,10 @@ def library(pid):
                                       page_count=count, passages=chunks)
                 if inserted:
                     added += 1
-                    ensure_project_vectors(conn, pid, batch_limit=1000)
-                    sid_row = conn.execute(
-                        "SELECT id FROM sources WHERE project_id=? AND digest=?", (pid, digest)
-                    ).fetchone()
-                    if sid_row:
-                        summarize_source(conn, pid, sid_row["id"])
+                    if not remote_embed_url():
+                        ensure_project_vectors(conn, pid, batch_limit=1000)
         if added:
-            flash(f"Indexed {added} source(s) with semantic vectors & book summary. Ready to explore.")
+            flash(f"Indexed {added} source(s). Select books to make a summary or study book.")
         return redirect(url_for("intake.library", pid=pid))
     stats = project_stats(conn, pid)
     return render_template(

@@ -26,14 +26,14 @@
 <div class="sum-shell">
   <div class="row no-print" style="margin-bottom:14px">
     <a class="soft" href="{{url_for('intake.library',pid=pid)}}" style="text-decoration:none;padding:7px 14px;border-radius:10px">← Library</a>
-    <a class="pill active" href="{{url_for('curriculum.book',pid=pid)}}">Open Master Textbook →</a>
+    <a class="pill active" href="{{url_for('curriculum.book',pid=pid)}}">Full project textbook →</a>
   </div>
 
   <div class="sum-hero">
-    <div class="sum-kicker">Faithful Extractive Book Digest</div>
+    <div class="sum-kicker">Book digest</div>
     <h1>{{summary.title}}</h1>
     <div class="sum-meta">
-      <span class="verify-badge">{{(summary.grounding_score * 100)|round|int}}% Source-Verified</span>
+      <span class="verify-badge">{{(summary.grounding_score * 100)|round|int}}% Source-Verified wording</span>
       <span>{{summary.sections|length}} substantive sections</span>
       <span>{{"{:,}".format(summary.word_count)}} substantive words</span>
       {% if summary.kind != 'web' %}<span>{{summary.page_count}} pages</span>{% endif %}
@@ -41,7 +41,8 @@
   </div>
 
   <div class="exec-card">
-    <h2>Executive Synthesis (Page-Cited)</h2>
+    <h2>Summary</h2>
+    <small>Wording measures exact matches in indexed passages. Check the source for context and factual accuracy.</small>
     <p>{{summary.executive_summary or "No substantive body prose found."}}</p>
   </div>
 

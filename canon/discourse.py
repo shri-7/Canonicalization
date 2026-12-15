@@ -57,25 +57,34 @@ def _phrase_head_and_text(token):
 
 def _fast_regex_frames(text):
     """Fallback SVO frame extraction when spaCy is unavailable or disabled."""
-    tokens = re.findall(r"[a-z]+", text.casefold())
-    if not tokens:
-        return []
-    neg = any(w in {"no", "not", "never", "neither", "cannot"} for w in tokens)
-    return [{
-        "sentence": text.strip(),
-        "agent": tokens[0],
-        "agent_phrase": tokens[0],
-        "agent_plural": tokens[0].endswith("s"),
-        "action": tokens[1] if len(tokens) > 1 else "be",
-        "action_pos": "VERB",
-        "patient": tokens[-1] if len(tokens) > 2 else "",
-        "patient_phrase": tokens[-1] if len(tokens) > 2 else "",
-        "context_mods": (),
-        "negated": neg,
-        "passive": False,
-        "predicate_type": "existential_state" if any(w in {"is", "are", "was", "were", "there"} for w in tokens) else "transitive_action",
-        "has_clause_root": len(tokens) >= 2,
-    }]
+    """Approximate simple subject/verb/object clauses when no parser is installed."""
+    frames = []
+    copulas = {"is", "are", "was", "were", "be", "am"}
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        tokens = re.findall(r"[a-z]+", sentence.casefold())
+        words = [w for w in tokens if w not in {"the", "a", "an"}]
+        if not words:
+            continue
+        pivot = next((i for i, w in enumerate(words[1:5], 1)
+                      if w in copulas or w.endswith(("ed", "ens", "izes", "ces", "tes"))), 1)
+        agent = words[pivot-1]
+        verb = words[pivot] if pivot < len(words) else ""
+        state = verb in copulas
+        obj = []
+        for word in words[pivot+1:]:
+            if word in {"with", "at", "on", "in", "across", "from", "toward", "by", "to"}:
+                break
+            obj.append(word)
+        frames.append({
+            "sentence": sentence, "agent": agent, "agent_phrase": " ".join(words[:pivot]),
+            "agent_plural": agent.endswith("s"), "action": "be" if state else verb.removesuffix("ed"),
+            "action_pos": "VERB", "patient": obj[-1] if obj and not state else "",
+            "patient_phrase": " ".join(obj) if not state else "", "context_mods": (),
+            "negated": any(w in {"no", "not", "never", "neither", "cannot"} for w in words),
+            "passive": False, "predicate_type": "existential_state" if state else "transitive_action",
+            "has_clause_root": bool(verb),
+        })
+    return frames
 
 
 def _frames_from_doc(doc, clean):

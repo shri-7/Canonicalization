@@ -1,7 +1,25 @@
 # Knowledge Canon
-A local research workspace for combining several text PDFs into a study outline with page citations. Built for a three-person, two-hour sprint on ordinary CPU laptops.
 
-**Start here** · [Shared tasks](https://github.com/shri-7/Canonicalization/issues) · [Pull requests](https://github.com/shri-7/Canonicalization/pulls) · [Database and demo queries](docs/DATABASE.md) · [Codex rules](AGENTS.md)
+Use **Library** to upload PDFs, Markdown or plain text. Check the books to include and choose **Summarize selected** for a brief overview or **Generate book** for a longer study edition. Select **This device** for the default offline workflow. **My books** keeps the results, citations, PDF and Markdown downloads. Each entry points into your local SQLite library. Removing a source removes editions that depend on it.
+
+[Clone and run](#clone-and-run) · [Kaggle setup](#optional-kaggle-gpu) · [Tester checklist](docs/BOOK_EVALUATION.md) · [Database](docs/DATABASE.md) · [Tasks](https://github.com/shri-7/Canonicalization/issues)
+
+## Optional Kaggle GPU
+
+After the local setup, stop the app and use the project environment. Run the following once, then sign in with your own Kaggle account in the browser.
+
+```sh
+python -m pip install -r requirements-kaggle.txt
+kaggle auth login
+```
+
+Start with `python app.py` and open the app on localhost. The app reads the signed-in username from the CLI and checks GPU quota in the background. Open **My books → Kaggle → Refresh connection** after signing in or changing accounts. Credentials stay with the CLI. The interface starts in dark mode. The sun or moon button saves your preference in the browser.
+
+1. Select books, choose **Kaggle**, review the disclosure and confirm. A private notebook processes numeric chapter features and returns sentence positions. The desktop keeps source text, headings, citations and exports local. The numeric features still encode patterns of term reuse. Choose local processing for sensitive content.
+2. Open **My books** to check a run. The reader refreshes every 20 seconds while open. On restart, reopen it to fetch results. Kaggle may queue or reject jobs depending on GPU eligibility and quota. An available quota does not guarantee GPU access. The notebook requests a T4 and uses Kaggle CPU if CUDA is unavailable. Use **Check hardware on Kaggle** on a completed run to retrieve the device report. Failed book runs can be repeated locally. Remove remote notebooks separately from your Kaggle account when finished.
+3. For a separate training test, open **My books → Kaggle → Run private test**. This trains a small pairwise sentence ranker on 12 built-in examples and evaluates 6 held-out examples. It does not fine-tune an LLM, train on uploaded books or change the active search model.
+
+The batch workflow uses the [official Kaggle CLI](https://github.com/Kaggle/kaggle-cli/blob/main/docs/kernels.md). The older tunnel worker in `kaggle/` is independent. Leave `CANON_EMBED_URL` and `CANON_LLM_URL` unset for local search and indexing. Configuring those services separately may send raw text and queries off device.
 
 ## Team assignments
 
@@ -51,9 +69,9 @@ Open [127.0.0.1:5050](http://127.0.0.1:5050). Stop with Ctrl+C. For later runs u
 4. Use **+** for a separate project. Add two trusted, selectable-text PDFs, up to 100 MB together. Re-upload one to check duplicate detection. Build the outline after adding sources. Restart and confirm the library persists.
 5. Open **Team** to copy your task and visit its GitHub issue.
 
-The starter implements pypdf ingestion, SQLite FTS5 ranking, optional local generation and a basic exact-heading outline. The sprint adds page cleanup, hybrid ranking, web enrichment and better merging. Scanned-only books require OCR outside this version. Headings and semantic matches require review. No accuracy or runtime measured on a full four-book corpus.
+The project supports pypdf ingestion, SQLite FTS5, hybrid retrieval, optional generation and cited study editions. Scanned-only books require OCR outside this version. Headings and semantic matches require review. No accuracy or runtime measured on a full four-book corpus.
 
-**Optional local RAG** — If you already have llama.cpp and a compatible instruct GGUF, run `llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080` separately. Search, then click **Ask local model**. The app sends up to four excerpts to that local endpoint only on request. Check citations against the displayed passages. Without the model all core screens still work. No requirement to install a model for the sprint.
+**Optional local RAG** — If you already have llama.cpp and a compatible instruct GGUF, run `llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080` separately. Search, then click **Ask model**. With remote providers unset, the app sends up to four excerpts to that local endpoint on request. Check citations against the displayed passages. Without the model all core screens still work. No requirement to install a model for the sprint.
 
 ## Two-hour handoff
 

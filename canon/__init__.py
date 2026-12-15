@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
-from . import curriculum, intake, search
+from . import curriculum, editions, intake, search
 from .db import Passage, add_source, close, db, initialize, project_stats
 from .embeddings import active_model_name, compute_backend_label, ensure_project_vectors
 from .summarizer import ensure_project_summaries
@@ -29,7 +29,7 @@ def create_app(config=None):
     app.teardown_appcontext(close)
     with app.app_context():
         initialize()
-    for module in (intake, search, curriculum):
+    for module in (intake, search, curriculum, editions):
         app.register_blueprint(module.bp)
 
     @app.before_request

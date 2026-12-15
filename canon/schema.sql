@@ -82,3 +82,37 @@ CREATE TABLE IF NOT EXISTS book_summaries (
     grounding_score REAL NOT NULL DEFAULT 1.0,
     word_count INTEGER NOT NULL DEFAULT 0
 );
+
+-- A run pins its input sources and stores sentence offsets, never a copy of the book.
+CREATE TABLE IF NOT EXISTS editions (
+    id TEXT PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK(mode IN ('summary','book','experiment')),
+    engine TEXT NOT NULL CHECK(engine IN ('local','kaggle')),
+    state TEXT NOT NULL CHECK(state IN ('queued','running','ready','failed')),
+    kernel TEXT,
+    fingerprint TEXT NOT NULL,
+    test_hits INTEGER,
+    test_total INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS editions_project ON editions(project_id, created_at);
+CREATE TABLE IF NOT EXISTS edition_sources (
+    edition_id TEXT NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+    source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    PRIMARY KEY(edition_id,source_id)
+);
+CREATE INDEX IF NOT EXISTS edition_by_source ON edition_sources(source_id);
+CREATE TRIGGER IF NOT EXISTS invalidate_edition BEFORE DELETE ON sources
+BEGIN
+    DELETE FROM editions WHERE id IN (SELECT edition_id FROM edition_sources WHERE source_id=OLD.id);
+END;
+CREATE TABLE IF NOT EXISTS edition_points (
+    edition_id TEXT NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+    chapter INTEGER NOT NULL,
+    heading TEXT NOT NULL,
+    passage_id INTEGER NOT NULL REFERENCES passages(id) ON DELETE CASCADE,
+    start_offset INTEGER NOT NULL CHECK(start_offset >= 0),
+    end_offset INTEGER NOT NULL CHECK(end_offset > start_offset),
+    PRIMARY KEY(edition_id,chapter,passage_id,start_offset)
+);

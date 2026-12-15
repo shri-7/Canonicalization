@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}My books{% endblock %}
+{% block content %}
+<div class="row">
+<a href="{{url_for('editions.history',pid=pid)}}">← My books</a>
+{% if run.kernel %}<a target="_blank" rel="noopener" href="https://www.kaggle.com/code/{{run.kernel}}">View on Kaggle ↗</a>{% endif %}
+{% if count %}<div class="row"><a href="?download=md">Markdown ↓</a><a href="?download=pdf" class="primary">Download PDF ↓</a></div>{% endif %}
+</div>
+{% if run.kernel and run.state=='ready' %}
+<form class="extras" method="post" action="{{url_for('editions.check',pid=pid,job=run.id)}}">
+<input type="hidden" name="hardware" value="yes">
+<button class="soft" onclick="this.textContent='Checking…'">Check hardware on Kaggle</button>
+</form>
+{% endif %}
+{% if run.state!='ready' %}
+<div class="card compute">
+<h1>Kaggle · {{run.state}}</h1>
+{% if run.state=='failed' %}<p>Check your Kaggle session and GPU quota. You can also select your books and run locally.</p>
+<a href="{{url_for('intake.library',pid=pid)}}">Return to library</a>
+{% else %}
+<p>We’ll check again in 20 seconds. You can close this page and return to My books later.</p>
+<form id="refresh" method="post" action="{{url_for('editions.check',pid=pid,job=run.id)}}"><button>Refresh status</button></form>
+{% if not get_flashed_messages() %}<script>setTimeout(()=>document.querySelector('#refresh').requestSubmit(),20000)</script>{% endif %}
+{% endif %}
+
+</div>
+{% elif run.mode=='experiment' %}
+<div class="card compute"><div class="label">Kaggle · Sentence ranking</div>
+<h1>{{run.test_hits}} of {{run.test_total}} pairs ranked correctly</h1>
+<p>The ranker learned from 12 pairs, then chose between sentences in 6 unseen pairs. Ties count as misses. Book accuracy and bias need a separate review.</p></div>
+{% else %}
+<div class="read-head">
+<div class="label">{{label}} · {{'Kaggle' if run.engine=='kaggle' else 'This device'}}</div>
+<h1>{{title}}</h1>
+<p>{{sources|length}} source{{'s' if sources|length!=1}} · {{chapters|length}} chapter{{'s' if chapters|length!=1}} · {{count}} cited excerpt{{'s' if count!=1}}</p>
+</div>
+<details class="coverage">
+<summary>Source coverage</summary>
+{% for s in sources %}<div class="row"><span>{{s.title}}</span><b>{{s.count}} of {{count}}</b></div>{% endfor %}
+<p>Selections reflect the authors’ views. Check each citation for omitted context, qualifications or disagreement.</p>
+</details>
+{% for s in sources if not s.count %}<p class="notice">No complete excerpts found in {{s.title}}. Review this source before relying on the result.</p>{% endfor %}
+<div class="reading">
+<div class="contents"><h2>Contents</h2>
+{% for ch in chapters %}
+{% if loop.changed(ch.sid) and sources|length>1 %}<small>{{ch.subtitle}}</small>{% endif %}
+<a href="#chapter-{{ch.chapter_no}}"><span>{{'%02d'|format(ch.chapter_no)}}</span>{{ch.title}}</a>
+{% endfor %}
+</div>
+<div>
+{% for ch in chapters %}
+<article class="reading-chapter" id="chapter-{{ch.chapter_no}}">
+<div class="label">Chapter {{ch.chapter_no}} · {{ch.subtitle}}</div>
+<h2>{{ch.title}}</h2>
+{% for item in ch.points %}
+<blockquote>{{item.text}}</blockquote>
+<details><summary>p. {{item.page}} · View source passage</summary><p>{{item.context}}</p></details>
+{% endfor %}
+</article>
+{% endfor %}
+</div>
+</div>
+{% endif %}
+{% endblock %}

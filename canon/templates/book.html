@@ -44,7 +44,7 @@
   .index-cols {columns:2;column-gap:24px;font-size:13.5px;line-height:1.7}
   @media(max-width:640px) {.chapter{padding:22px 18px}.chapter-prose p{font-size:16px}.index-cols{columns:1}}
   @media print {
-    aside, header, .no-print {display:none !important}
+    body>aside, header, .no-print {display:none !important}
     main {margin:0 !important}
     section {max-width:100% !important;padding:0 !important}
     .chapter {border:none;box-shadow:none;padding:12px 0}
@@ -62,10 +62,11 @@
         <button class="soft" type="button" onclick="window.print()">Print Page</button>
       </div>
     </div>
+    <a class="no-print" href="{{url_for('intake.library',pid=pid)}}">Select specific books instead →</a>
     <h1>{{g.project.name}}</h1>
     {% if book_plan and book_plan.subtitle %}<p class="book-sub">{{book_plan.subtitle}}</p>{% endif %}
     <div class="book-meta">
-      {{book_summaries|length}} book digest{{'s' if book_summaries|length != 1}} · {{chapters|length}} chapters · {{(avg_grounding * 100)|round|int}}% Source-Verified · ~{{read_mins}} min read ({{'{:,}'.format(total_words)}} words)
+      {{book_summaries|length}} book digest{{'s' if book_summaries|length != 1}} · {{chapters|length}} chapters · ~{{read_mins}} min read ({{'{:,}'.format(total_words)}} words)
     </div>
   </div>
 
@@ -124,7 +125,7 @@
   <article class="chapter" id="chapter-{{ch.chapter_no}}">
     <div class="row">
       <div class="chapter-label">{% if ch.kicker %}{{ch.kicker}} · {% endif %}Chapter {{ch.chapter_no}}</div>
-      <small style="color:#145238;font-weight:700">{{(ch.grounding_score * 100)|round|int}}% grounded</small>
+      <small style="color:#145238;font-weight:700">{{(ch.grounding_score * 100)|round|int}}% word overlap</small>
     </div>
     <h2>{{ch.title}}</h2>
     <div class="chapter-sub">{{ch.subtitle}}</div>
@@ -148,7 +149,7 @@
       {% if sec.from_other_books %}
       <aside class="other-books">
         <div class="other-books-hdr">From the Other Books</div>
-        <small class="other-books-sub">Converging evidence from companion sources</small>
+        <small class="other-books-sub">Converging evidence from other sources? Check context before drawing conclusions.</small>
         <ul>
           {% for ob in sec.from_other_books %}
           <li><strong>{{ob.book}}:</strong> “{{ob.quote}}” <span style="color:var(--muted)">({{ob.page}})</span></li>

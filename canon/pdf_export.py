@@ -892,7 +892,7 @@ def _build_book_digests(book_plan: dict[str, Any], styles: dict[str, ParagraphSt
                 meta_parts.append(f"{bsum['word_count']} words")
         g_str = _format_grounding(bsum.get("grounding_score"))
         if g_str:
-            meta_parts.append(f"Grounding {g_str}")
+            meta_parts.append(f"Exact wording {g_str}")
         if meta_parts:
             story.append(Paragraph(_esc(" · ".join(meta_parts), "sans"), styles["digest_meta"]))
 
@@ -1088,7 +1088,11 @@ def _build_chapters(book_plan: dict[str, Any], styles: dict[str, ParagraphStyle]
     for idx, ch in enumerate(chapters, 1):
         if not isinstance(ch, dict):
             continue
-        story.append(PageBreak())
+        if book_plan.get("compact"):
+            from reportlab.platypus import CondPageBreak
+            story.append(CondPageBreak(175))
+        else:
+            story.append(PageBreak())
 
         ch_no = ch.get("chapter_no", idx)
         kicker = (ch.get("kicker") or "").strip()
@@ -1117,7 +1121,7 @@ def _build_chapters(book_plan: dict[str, Any], styles: dict[str, ParagraphStyle]
         meta_bits: list[str] = []
         g_str = _format_grounding(ch.get("grounding_score"))
         if g_str:
-            meta_bits.append(f"Grounding {g_str}")
+            meta_bits.append(f"Word overlap {g_str}")
         if ch.get("source_count"):
             sc = ch["source_count"]
             meta_bits.append(f"{sc} source{'s' if sc != 1 else ''}")
@@ -1340,12 +1344,27 @@ def render_curriculum_pdf(book_plan: dict[str, Any]) -> bytes:
     )
 
     story: list[Any] = []
+    if plan.get("digest"):
+        from reportlab.platypus import KeepTogether
+        story.extend([NextPageTemplate("Body"), Paragraph("BOOK SUMMARY", styles["kicker"]),
+                      Paragraph(_esc(book_title, "serif"), styles["front_heading"])])
+        for ch in plan["chapters"]:
+            label = f"{ch['chapter_no']}. {ch['title']}"
+            block = [_toc_heading(_esc(label, "serif"), styles["section_heading"],
+                                  level=0, key=f"summary_{ch['chapter_no']}", outline_title=label)]
+            if len(plan["sources"]) > 1:
+                block.append(Paragraph(_esc(ch["subtitle"], "sans"), styles["section_source"]))
+            block.extend(Paragraph(_esc(p, "serif"), styles["body"]) for p in ch["paragraphs"])
+            story.append(KeepTogether(block))
+        doc.build(story)
+        return buf.getvalue()
     story.extend(_build_cover(plan, styles))
     story.extend(_build_toc(styles))
     story.extend(_build_introduction(plan, styles))
     story.extend(_build_book_digests(plan, styles))
     story.extend(_build_chapters(plan, styles))
-    story.extend(_build_back_matter(plan, styles))
+    if not plan.get("compact"):
+        story.extend(_build_back_matter(plan, styles))
 
     doc.multiBuild(story)
     return buf.getvalue()

@@ -1,4 +1,4 @@
-"""Genuine, zero-hallucination per-book summarizer using embedding LexRank + MMR + empirical cue scoring."""
+"""Extractive per-book summarizer using embedding LexRank + MMR + empirical cue scoring."""
 import json
 import re
 from collections import Counter
@@ -198,7 +198,7 @@ def summarize_source(conn, project_id, source_id, *, force=False):
     """Build and persist a faithful, citation-grounded LexRank + MMR summary for one source."""
     if not force:
         cached = get_book_summary(conn, project_id, source_id)
-        if cached:
+        if cached and cached["sections_text"].startswith("v2:"):
             return {
                 "source_id": cached["source_id"],
                 "title": cached["title"],
@@ -206,7 +206,7 @@ def summarize_source(conn, project_id, source_id, *, force=False):
                 "uri": cached["uri"],
                 "page_count": cached["page_count"],
                 "executive_summary": cached["executive_summary"],
-                "sections": json.loads(cached["sections_text"] or "[]"),
+                "sections": json.loads(cached["sections_text"][3:]),
                 "key_concepts": json.loads(cached["key_concepts"] or "[]"),
                 "grounding_score": cached["grounding_score"],
                 "word_count": cached["word_count"],
@@ -305,13 +305,20 @@ def summarize_source(conn, project_id, source_id, *, force=False):
     word_count = sum(len(r["body"].split()) for r in substantive)
     concepts = _extract_key_concepts([r["heading"] + " " + r["body"] for r in substantive], limit=10)
 
+    # Wording overlap is not a factuality estimate. Include both displayed lists.
+    shown = [p for section in sections_out for p in section["points"]]
+    if all_section_items:
+        shown.extend(exec_picked)
+    bodies = {r["id"]: " ".join(r["body"].split()) for r in rows}
+    exact = sum(" ".join(p["text"].split()) in bodies[p["passage_id"]] for p in shown)
+    score = exact / len(shown) if shown else 0.0
     save_book_summary(
         conn,
         source_id,
         executive_summary=exec_text,
-        sections_text=json.dumps(sections_out),
+        sections_text="v2:" + json.dumps(sections_out),
         key_concepts=json.dumps(concepts),
-        grounding_score=1.0,
+        grounding_score=score,
         word_count=word_count,
     )
     return {
@@ -323,7 +330,7 @@ def summarize_source(conn, project_id, source_id, *, force=False):
         "executive_summary": exec_text,
         "sections": sections_out,
         "key_concepts": concepts,
-        "grounding_score": 1.0,
+        "grounding_score": score,
         "word_count": word_count,
     }
 
