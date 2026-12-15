@@ -1,4 +1,4 @@
-# Member 2 · Hybrid retrieval & web context
+# Member 2 · @shri-7 · Hybrid retrieval & web context
 
 ## Paste into Codex after opening the cloned folder
 

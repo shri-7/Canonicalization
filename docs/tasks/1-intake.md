@@ -1,4 +1,4 @@
-# Member 1 · PDF intake & page quality
+# Member 1 · @karthik-g2003 · PDF intake & page quality
 
 ## Paste into Codex after opening the cloned folder
 

@@ -7,7 +7,7 @@ A local research workspace for combining several text PDFs into a study outline 
 
 | Member | Work | Branch | Instructions |
 |---|---|---|---|
-| 1 · PDF lead | Clean pages, identify headings, preserve page citations | `codex/intake` | [Prompt 1](docs/tasks/1-intake.md) · [#1](https://github.com/shri-7/Canonicalization/issues/1) |
+| 1 · @karthik-g2003 | Clean pages, identify headings, preserve page citations | `codex/intake` | [Prompt 1](docs/tasks/1-intake.md) · [#1](https://github.com/shri-7/Canonicalization/issues/1) |
 | 2 · @shri-7 | Hybrid search, local RAG, optional web evidence | `codex/search` | [Prompt 2](docs/tasks/2-search.md) · [#2](https://github.com/shri-7/Canonicalization/issues/2) |
 | 3 · @fheplayer | Merge lessons, show evidence, export study plan | `codex/curriculum` | [Prompt 3](docs/tasks/3-curriculum.md) · [#3](https://github.com/shri-7/Canonicalization/issues/3) |
 

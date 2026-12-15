@@ -6,7 +6,7 @@
 <div class="timeline"><span><b>0–15 min</b> Set up</span><span><b>15–80 min</b> Build</span><span><b>80–100 min</b> Test & push</span><span><b>100–120 min</b> Merge</span></div>
 {% for key,name,goal in [('intake','PDF intake & page quality','Clean running headers and footers. Keep page numbers and detect missing text.'),('search','Hybrid retrieval & web context','Improve ranking and add optional, cited Wikipedia imports.'),('curriculum','Canonical lessons & export','Combine related headings conservatively and export a cited study plan.')] %}
 <article class="card task">
-<div class="row"><div class="label">Member 0{{loop.index}}</div><code>codex/{{key}}</code></div>
+<div class="row"><div class="label">Member 0{{loop.index}} · <span style="text-transform:none">@{{ ['karthik-g2003','shri-7','fheplayer'][loop.index0] }}</span></div><code>codex/{{key}}</code></div>
 <h2>{{name}}</h2><p>{{goal}}</p>
 <div class="actions"><button class="soft" onclick="copyBrief(this)">Copy Codex prompt</button>
 <a href="{{repo}}/blob/main/docs/tasks/{{loop.index}}-{{key}}.md" target="_blank" rel="noopener">Brief ↗</a>

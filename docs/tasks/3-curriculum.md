@@ -1,4 +1,4 @@
-# Member 3 · Canonical lessons & export
+# Member 3 · @fheplayer · Canonical lessons & export
 
 ## Paste into Codex after opening the cloned folder
 
