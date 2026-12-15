@@ -1,3 +1,4 @@
+from hashlib import sha256
 from io import BytesIO
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -5,7 +6,9 @@ from unittest import TestCase
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from canon import create_app
+from canon import create_app, curriculum
+from canon.db import Passage, add_source, db
+from canon.embeddings import ensure_project_vectors
 
 
 def make_pdf(*pages):
@@ -38,5 +41,21 @@ class Workspace(TestCase):
         self.client = self.app.test_client()
 
     def sample(self):
-        self.client.post("/sample", follow_redirects=True)
-        return "/projects/2/"
+        books = {
+            "Study strategies": [
+                ("Retrieval practice", "Close the textbook and recall its main argument. Check the answer against the source."),
+                ("Spacing", "Spread study sessions across several days. Return to difficult questions more often."),
+            ],
+            "Memory workshop": [
+                ("Retrieval practice", "A short self-test reveals gaps in memory. Use feedback to correct mistakes."),
+                ("Interleaving", "Alternate between different kinds of problems to practise choosing a method."),
+            ],
+        }
+        with self.app.app_context(), db() as conn:
+            pid = conn.execute("INSERT INTO projects(name) VALUES('Learning & memory')").lastrowid
+            for title, items in books.items():
+                add_source(conn, pid, kind="sample", title=title, digest=sha256(title.encode()).hexdigest(),
+                           page_count=len(items), passages=[Passage(i,h,b) for i,(h,b) in enumerate(items,1)])
+            ensure_project_vectors(conn, pid)
+            curriculum.build(conn, pid)
+        return f"/library/{pid}/"

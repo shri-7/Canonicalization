@@ -80,8 +80,9 @@ class CurriculumTests(Workspace):
         self.assertEqual([len(lesson["refs"]) for lesson in lessons], [1, 1, 1])
 
     def test_citations_and_untrusted_text_in_both_formats(self):
-        project = self.client.post("/projects", data={"name": "<b>Project</b>\n# Heading"})
-        path = project.headers["Location"] + "curriculum"
+        with self.app.app_context(), db() as conn:
+            conn.execute("INSERT INTO projects(name) VALUES(?)", ("<b>Project</b>\n# Heading",))
+        path = "/library/2/curriculum"
         self.add_source("[Book](https://example.org)", [
             Passage(4, "Learning <em>methods</em>",
                     "<script>Extractive point</script> " + "Long evidence " * 24 + "End of excerpt."),

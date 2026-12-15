@@ -33,7 +33,7 @@ def initialize():
     conn.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf8"))
     with conn:
         if not conn.execute("SELECT 1 FROM projects LIMIT 1").fetchone():
-            conn.execute("INSERT INTO projects(name) VALUES ('My first project')")
+            conn.execute("INSERT INTO projects(name) VALUES ('My library')")
 
 
 def add_source(conn, project_id, *, kind, title, digest, page_count, passages, uri=None):
@@ -57,8 +57,7 @@ def add_source(conn, project_id, *, kind, title, digest, page_count, passages, u
 
 def list_sources(conn, project_id):
     return conn.execute(
-        """SELECT s.*,count(p.id) AS chunks,count(DISTINCT p.page_no) AS readable,
-                  coalesce(sum(length(p.body) - length(replace(p.body, ' ', '')) + 1), 0) AS words
+        """SELECT s.*,count(DISTINCT p.page_no) AS readable
            FROM sources s JOIN passages p ON p.source_id=s.id
            WHERE s.project_id=? GROUP BY s.id ORDER BY s.id DESC""", (project_id,)
     ).fetchall()

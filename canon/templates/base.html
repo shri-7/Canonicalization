@@ -9,40 +9,23 @@ try {
 } catch {}
 </script>
 <script defer src="{{url_for('static',filename='workspace.js')}}"></script>
-<title>{% block title %}Knowledge Canon{% endblock %} · {{ g.project.name }}</title>
+<title>{% block title %}Knowledge Canon{% endblock %} · Knowledge Canon</title>
 <link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
 <link rel="stylesheet" href="{{url_for('static',filename='theme.css')}}">
 </head>
 <body>
-{% set repo = 'https://github.com/shri-7/Canonicalization' %}
-{% set pid = g.project.id %}
-{% set nav = [('intake.library','Library','M4 4v16M9 4v16M14 5l5 14'),('search.find','Search','M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6'),('curriculum.show','Curriculum','M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2zM12 6v14'),('editions.history','My books','M4 19.5A2.5 2.5 0 0 1 6.5 17H20M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z'),('team','Team','M14 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 4a4 4 0 0 1 0 7M17 14q5 1 5 7')] %}
+{% set pid = g.library.id %}
+{% set nav = [('intake.library','Library','M4 4v16M9 4v16M14 5l5 14'),('search.find','Search','M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6'),('curriculum.show','Lessons','M3 4q5-1 9 2 4-3 9-2v15q-5-1-9 2-4-3-9-2zM12 6v14'),('editions.history','My books','M4 19.5A2.5 2.5 0 0 1 6.5 17H20M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z')] %}
 <aside>
-<a href="/" class="brand"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><rect width="36" height="36" rx="10" fill="var(--green)"/><path fill="var(--on-accent)" d="M7 8l9 4v17l-9-5zM19 12l10-5v11l-10 5z"/><path fill="var(--on-accent)" d="M19 25l10-5v4l-10 5z"/></svg>Knowledge Canon</a>
-<div class="label">Project</div>
-<div class="switch"><select aria-label="Current project" onchange="location.assign(this.value)">
-{% for p in g.projects %}<option value="{{ url_for('intake.library',pid=p.id) }}" {% if p.id == pid %}selected{% endif %}>{{p.name}}</option>{% endfor %}
-</select><button class="soft" title="New project" aria-label="New project" onclick="document.querySelector('dialog').showModal()">+</button></div>
-<nav>{% for endpoint,label,path in nav %}<a href="{{url_for(endpoint,pid=pid)}}" {% if request.endpoint==endpoint or (endpoint=="editions.history" and request.blueprint=="editions") %}aria-current="page"{% endif %}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{path}}"/></svg>{{ label }}</a>{% endfor %}</nav>
-<div class="status"><span class="dot"></span> Saved locally<small>On this device</small></div>
-</aside>
-<dialog>
-<form method="post" action="/projects">
-<h2>New project</h2>
-<label>Project name<input name="name" required maxlength="80" autocomplete="off" placeholder="e.g. Cognitive science"></label>
-<div class="row"><button type="button" class="soft" onclick="this.closest('dialog').close()">Cancel</button><button>Create project</button></div>
-</form>
-</dialog>
-<main>
-<header>
-<span class="crumb">{{g.project.name}} &nbsp; / &nbsp; {{self.title()}}</span>
-<a id="kaggle" href="{{url_for('editions.history',pid=pid)}}#compute" data-url="{{url_for('editions.connection',pid=pid)}}"><span class="dot"></span><span role="status">Checking Kaggle…</span></a>
+<a href="{{url_for('intake.library',pid=pid)}}" class="brand"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><rect width="36" height="36" rx="10" fill="var(--green)"/><path fill="var(--on-accent)" d="M7 8l9 4v17l-9-5zM19 12l10-5v11l-10 5z"/><path fill="var(--on-accent)" d="M19 25l10-5v4l-10 5z"/></svg>Knowledge Canon</a>
+<nav>{% for endpoint,label,path in nav %}<a href="{{url_for(endpoint,pid=pid)}}" {% if (request.blueprint or "intake").rsplit(".", 1)[-1] == endpoint.split(".")[0] %}aria-current="page"{% endif %}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{path}}"/></svg>{{ label }}</a>{% endfor %}</nav>
 <button type="button" id="theme" class="soft" aria-label="Switch theme">
 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
 <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4L19 5"/></g>
-<path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg>
+<path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg><span></span>
 </button>
-</header>
+</aside>
+<main>
 <section>
 {% for message in get_flashed_messages() %}<div class="notice" role="status">{{message}}</div>{% endfor %}
 {% block content %}{% endblock %}

@@ -1,5 +1,6 @@
 """Project-scoped 3-way hybrid retrieval (BM25 + dense semantic + lexical), RAG, and safe Wikipedia import."""
 import http.client
+import os
 import re
 import ssl
 import sys
@@ -8,7 +9,6 @@ from hashlib import sha256
 from html.parser import HTMLParser
 from math import exp, sqrt
 from pathlib import Path
-from time import perf_counter
 from unicodedata import normalize
 from urllib.parse import quote
 
@@ -17,10 +17,8 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from .author import humanize_search_response
 from .db import Passage, add_source, db
 from .discourse import frame_alignment
-from .embeddings import active_model_name, ensure_project_vectors, semantic_search
-from .generation import generate, generate_with_provider
-
-_ORIG_GENERATE = generate
+from .embeddings import ensure_project_vectors, remote_embed_url, semantic_search
+from .generation import generate
 
 bp = Blueprint("search", __name__)
 STOP = set("a an the do how can what is are and or i in of to for does why who "
@@ -470,7 +468,7 @@ def import_article(conn, project_id, raw_title):
         return added
 
 
-@bp.route("/projects/<int:pid>/search", methods=["GET", "POST"])
+@bp.route("/search", methods=["GET", "POST"])
 def find(pid):
     form = request.form if request.method == "POST" else request.args
     query = form.get("q", "").strip()[:300]
@@ -483,7 +481,7 @@ def find(pid):
         lesson = conn.execute("SELECT * FROM lessons WHERE project_id=? AND id=?",
                               (pid, form["lesson"])).fetchone()
         if lesson is None:
-            flash("That lesson is unavailable. Open the latest curriculum to choose a lesson.")
+            flash("That lesson is unavailable. Open Lessons to choose another.")
             return redirect(url_for("curriculum.show", pid=pid), 303)
     article = ""
     error = None
@@ -496,10 +494,9 @@ def find(pid):
         except (OSError, http.client.HTTPException):
             error = "Wikipedia is unavailable or timed out. Your library is unchanged."
         else:
-            flash("Added Wikipedia excerpts. Rebuild the curriculum to include them."
-                  if added else "This article is already in the project.")
+            flash("Added Wikipedia excerpts. Rebuild your outline in Lessons to include them."
+                  if added else "This article is already in your library.")
             return redirect(url_for("search.find", pid=pid, q=query or _article_title(article)), 303)
-    start = perf_counter()
     hits = retrieve(
         conn, pid, query,
         limit=8,
@@ -508,20 +505,9 @@ def find(pid):
     )
     evidence, contexts = prepare_evidence(query, hits)
     brief = synthesize_brief(query, hits)
-    humanized = humanize_search_response(query, hits, brief)
-    elapsed = round((perf_counter() - start) * 1000, 1)
     answer = None
-    provider = None
-    model_seconds = None
     if hits and request.method == "POST" and form.get("generate") and not error:
-        start = perf_counter()
-        if generate is not _ORIG_GENERATE:
-            # Respect tests patching canon.search.generate directly.
-            answer = generate(query, contexts)
-            provider = "local model"
-        else:
-            answer, provider = generate_with_provider(query, contexts)
-        model_seconds = round(perf_counter() - start, 2)
+        answer = generate(query, contexts)
     references, warning = check_citations(query, answer, contexts)
     # Link only the displayed results, not every evidence record in the project.
     linked = {}
@@ -532,12 +518,9 @@ def find(pid):
                 WHERE l.project_id=? AND e.passage_id IN ({marks})""",
             (pid, *(row["id"] for row in hits)))
         linked = {row["passage_id"]: row["position"] for row in rows}
-    indexed = conn.execute("SELECT 1 FROM sources WHERE project_id=? LIMIT 1", (pid,)).fetchone()
-    built = conn.execute("SELECT 1 FROM lessons WHERE project_id=? LIMIT 1", (pid,)).fetchone()
     return render_template("search.html", q=query, kind=kind, hits=hits, answer=answer,
-                           provider=provider, brief=brief, humanized=humanized,
-                           lesson=lesson, linked=linked, indexed=indexed, built=built,
+                           brief=brief, lesson=lesson, linked=linked,
                            article=article[:100], error=error, evidence=evidence,
                            references=references, warning=warning,
-                           embed_model=active_model_name(),
-                           pairs=len(TRAINING_PAIRS), elapsed=elapsed, model_seconds=model_seconds)
+                           remote_search=bool(remote_embed_url()),
+                           remote_answer=bool(os.environ.get("CANON_LLM_URL", "").strip()))

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Curriculum{% endblock %}
+{% block title %}Lessons{% endblock %}
 {% block content %}
 <style>
   .lesson summary {line-height:1.7}
@@ -7,20 +7,18 @@
   .lesson .count {white-space:nowrap}
   .lesson article:target {background:#f0f7f1;border:1px solid #a1c6af;border-radius:12px;padding:14px;scroll-margin:40px}
   .lesson .actions {margin-top:16px;justify-content:space-between}
-  .tags {display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-  .tag {background:#eef4ef;color:#27594b;font-size:12px;border-radius:6px;padding:2px 8px;font-weight:550}
   .review-box {margin-top:14px;padding:12px 14px;background:#fafbf7;border:1px solid var(--line);border-radius:10px;font-size:14px}
   .review-box ul {margin:6px 0 0;padding-left:18px;color:#344e46}
 </style>
-<div class="row"><h1>Curriculum</h1>
+<div class="row"><h1>Lessons</h1>
 {% if sources %}<form method="post"><button>{{'Rebuild' if lessons else 'Build'}} outline</button></form>
 {% else %}<a href="{{url_for('intake.library',pid=pid)}}">Add books →</a>{% endif %}</div>
-<p class="intro">Lessons merge equivalent concepts across sources while preserving opposing claims and page citations.</p>
+<p class="intro">Explore topics, review passages and practise with flashcards.</p>
 {% if lessons %}
 <div class="row subtitle">
-  <h2>{{lessons|length}} lessons · {{sources}} sources{% if cross_source %} · {{cross_source}} cross-source{% endif %}</h2>
+  <h2>{{lessons|length}} lesson{{'s' if lessons|length!=1}}</h2>
   <div class="row" style="gap:14px">
-    <a class="pill active" href="{{url_for('curriculum.book',pid=pid)}}">Full project textbook →</a>
+    <a class="pill active" href="{{url_for('curriculum.book',pid=pid)}}">Course book →</a>
     <a href="{{url_for('curriculum.export_flashcards',pid=pid)}}">Flashcards CSV ↓</a>
     <a href="{{url_for('curriculum.export',pid=pid)}}">Download Markdown ↓</a>
   </div>
@@ -33,9 +31,6 @@
   <summary>{{loop.index}}. {{lesson.title}}
     <span class="count">{{lesson.source_count}} source{{'s' if lesson.source_count != 1}}</span>
     <p>{{lesson.summary or lesson.study_point}}</p>
-    {% if lesson.keywords %}
-    <div class="tags">{% for kw in lesson.keywords %}<span class="tag">{{kw}}</span>{% endfor %}</div>
-    {% endif %}
   </summary>
   <div class="actions">
     <a href="#source-{{lesson.source.passage_id}}">Study point · {{lesson.source.title}} · {% if lesson.source.kind=='web' %}Web{% else %}p. {{lesson.source.page_no}}{% endif %} ↓</a>
@@ -43,7 +38,7 @@
   </div>
   {% if lesson.questions %}
   <div class="review-box">
-    <div class="label">Active recall prompts</div>
+    <div class="label">Review questions</div>
     <ul>{% for q in lesson.questions %}<li>{{q}}</li>{% endfor %}</ul>
   </div>
   {% endif %}
@@ -80,7 +75,7 @@
   }
 </script>
 {% elif sources %}
-<div class="card empty">Your library has {{sources}} sources. Build the outline to group topics and attach their passages.</div>
+<div class="card empty">Build an outline to group your books into lessons.</div>
 {% else %}
 <div class="card empty">Add books in the library to create your first lesson.</div>
 {% endif %}

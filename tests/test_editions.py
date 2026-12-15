@@ -75,9 +75,10 @@ class EditionTests(Workspace):
     @patch('canon.kaggle_batch.submit')
     @patch('canon.kaggle_batch.check')
     def test_remote_consent_queue_and_safe_import(self, check, submit, owner):
-        data = dict(source=1, mode='summary', engine='kaggle')
+        data = dict(source=1, mode='summary', engine='cloud')
         self.assertEqual(self.client.post(self.path, data=data).status_code, 400)
         submit.assert_not_called()
+        owner.assert_not_called()
         data['consent'] = 'yes'
         job = self.client.post(self.path, data=data).location
         payload = submit.call_args.args[1]
@@ -88,6 +89,7 @@ class EditionTests(Workspace):
         check.side_effect = [('running', None), ('ready', result)]
         status = self.client.post(job + '/check', follow_redirects=True)
         self.assertIn('running', status.text)
+        self.assertNotIn('kaggle', status.text.lower())
         reader = self.client.post(job + '/check', follow_redirects=True)
         self.assertIn('Close the textbook', reader.text)
         self.assertNotIn('ignore</script>', reader.text)
@@ -125,7 +127,11 @@ class EditionTests(Workspace):
                 meta = json.loads((folder/'kernel-metadata.json').read_text())
                 self.assertTrue(meta['is_private'] and meta['enable_gpu'])
                 self.assertFalse(meta['enable_internet'])
-                compile((folder/'rank.py').read_text(), 'rank.py', 'exec')
+                self.assertEqual(args[:2], ('--accelerator', 'NvidiaTeslaT4'))
+                self.assertEqual(meta['kernel_type'], 'notebook')
+                notebook = json.loads((folder/meta['code_file']).read_text())
+                self.assertEqual(notebook['metadata']['kernelspec']['name'], 'python3')
+                compile(''.join(notebook['cells'][0]['source']), 'rank.py', 'exec')
                 return 'Kernel version 1 successfully pushed. See https://www.kaggle.com/code/example/canon-test'
             if command == 'status':
                 return 'example/canon-test has status "KernelWorkerStatus.COMPLETE"'
@@ -135,3 +141,99 @@ class EditionTests(Workspace):
         with patch('canon.kaggle_batch._cli', side_effect=cli):
             kaggle_batch.submit('example/canon-test', {'job':'test'})
             self.assertEqual(kaggle_batch.check('example/canon-test'),('ready',{'job':'test'}))
+
+    @patch('canon.kaggle_batch.cli_path', return_value='kaggle')
+    @patch('canon.kaggle_batch._command')
+    def test_account_probe_filters_configuration_and_handles_errors(self, cmd, path):
+        config = '- username: Example_account\n- key: never-show-this\n'
+        cmd.side_effect = [config, 'resource,used,remaining,total,refreshAt\nGPU,0h,30h,30h,tomorrow']
+        self.assertEqual(kaggle_batch._probe(), dict(connected=True, username='example_account',
+                         remaining='30h', total='30h', refresh_at='tomorrow'))
+        cmd.side_effect = [config, kaggle_batch.BatchError('private error')]
+        result = kaggle_batch._probe()
+        self.assertNotIn('private error', str(result))
+        self.assertFalse(result.get('connected'))
+        cmd.side_effect = ['- username: None']
+        self.assertIn('Sign in', kaggle_batch._probe()['error'])
+
+    @patch('canon.kaggle_batch._probe', return_value=dict(connected=True, username='example', remaining='3.50h'))
+    @patch('canon.kaggle_batch._last_check', None)
+    def test_account_check_is_local_cached_and_refreshable(self, probe):
+        self.app.testing = False
+        url = self.path + 'connection'
+        self.assertEqual(self.client.post(url, base_url='https://example.ngrok.app').json, {})
+        probe.assert_not_called()
+        self.assertEqual(self.client.post(url).json, dict(connected=True, available=True))
+        self.assertTrue(self.client.post(url).json['connected'])
+        self.assertEqual(probe.call_count, 1)
+        probe.return_value['remaining'] = '0.00h'
+        self.assertEqual(self.client.post(url, data={'refresh': 'yes'}).json,
+                         dict(connected=True, available=False))
+        self.assertEqual(probe.call_count, 2)
+
+    @patch('canon.kaggle_batch.owner', return_value='testowner')
+    @patch('canon.kaggle_batch.submit')
+    @patch('canon.kaggle_batch.check')
+    def test_hardware_report_bound_to_matching_run(self, check, submit, owner):
+        job = self.client.post(self.path, data=dict(mode='experiment', engine='kaggle', consent='yes')).location
+        payload = submit.call_args.args[1]
+        result = dict(job=payload['job'], fingerprint=payload['fingerprint'], evaluation=[4, 6], device='cpu')
+        check.return_value = 'ready', result
+        self.assertIn('on CPU', self.client.post(job+'/check', follow_redirects=True).text)
+        result.update(device='cuda', job='other')
+        response = self.client.post(job+'/check', data={'hardware':'yes'}, follow_redirects=True)
+        self.assertIn('No matching hardware', response.text)
+        self.assertNotIn('on a CUDA GPU', response.text)
+
+    def test_reading_copy_has_topic_links_and_no_source_or_page_labels(self):
+        job = self.client.post(self.path, data=dict(source=['1', '2'], mode='book')).location
+        md = self.client.get(job + '?download=md').text
+        pdf = PdfReader(BytesIO(self.client.get(job + '?download=pdf').data))
+        text = ' '.join(' '.join(page.extract_text().split()) for page in pdf.pages)
+        self.assertIn('Contents', text)
+        self.assertEqual(len(pdf.pages[1]['/Annots']), 3)
+        self.assertEqual(len(pdf.outline), 3)
+        self.assertEqual(md.count('## Retrieval practice'), 1)
+        for content in (md, text):
+            self.assertIn('Close the textbook and recall its main argument. Check the answer', content)
+            self.assertIn('A short self-test', content)
+            self.assertIn('Interleaving', content)
+            for marker in ('Study strategies', 'Memory workshop', 'SOURCE CANON',
+                           'Selected excerpts', 'CHAPTER', '(p.', 'Kaggle', '> '):
+                self.assertNotIn(marker, content)
+        self.assertIn('p. 1', self.client.get(job).text)
+
+    def test_slide_headings_citations_and_meaningful_numbers(self):
+        from canon.editions import _book_sections
+        section = dict(title='Pages 11–15', sid=1, points=[
+            dict(context='Breadth-first search: • Nodes are visited in layers.',
+                 text='• Nodes are visited in layers [12].'),
+            dict(context='Breadth-first search: Costs', text='2. A path costs 3.5 units (p. 11).'),
+            dict(context='Location', text='The agent stays at [1,2].'),
+            dict(context='Duplicate', text='Nodes are visited in layers.'),
+            dict(context='Reference', text='Refer to page 4.'),
+        ])
+        self.assertEqual(_book_sections([section]), [
+            dict(title='Breadth-first search', paragraphs=[
+                'Nodes are visited in layers. A path costs 3.5 units. The agent stays at [1,2].'])])
+
+    def test_summary_has_no_numbering_or_export_labels(self):
+        job = self.client.post(self.path, data=dict(source='1', mode='summary')).location
+        pdf = PdfReader(BytesIO(self.client.get(job + '?download=pdf').data))
+        self.assertEqual(len(pdf.pages), 1)
+        text = pdf.pages[0].extract_text()
+        self.assertIn('Spacing', text)
+        self.assertNotRegex(text, r'\d|BOOK SUMMARY|Selected excerpts|\(p\.')
+
+    @patch('canon.kaggle_batch.owner', return_value='testowner')
+    @patch('canon.kaggle_batch.submit')
+    def test_history_excludes_experiments_but_preserves_saved_jobs(self, submit, owner):
+        experiment = self.client.post(self.path, data=dict(mode='experiment', engine='kaggle', consent='yes'))
+        self.assertEqual(experiment.status_code, 303)
+        self.assertIn('Your reading list is empty', self.client.get(self.path).text)
+        book = self.client.post(self.path, data=dict(mode='book', source=1))
+        history = self.client.get(self.path).text
+        self.assertIn(book.location, history)
+        self.assertNotIn(experiment.location, history)
+        self.assertEqual(self.client.get(experiment.location).status_code, 200)
+        self.assertNotIn('Check hardware', self.client.get(book.location).text)

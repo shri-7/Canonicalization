@@ -166,7 +166,7 @@ class ScaleAndSemanticTests(Workspace):
         path = self.sample()
         book_html = self.client.get(path + "book")
         self.assertEqual(book_html.status_code, 200)
-        self.assertIn(b"Authored Scientific Edition", book_html.data)
+        self.assertIn(b"Course book", book_html.data)
         self.assertIn(b"Chapter 1", book_html.data)
         self.assertIn(b"Core Scientific Principle", book_html.data)
         self.assertIn(b"Converging evidence from", book_html.data)
@@ -177,7 +177,7 @@ class ScaleAndSemanticTests(Workspace):
         self.assertIn(b"> **Core Scientific Principle:**", book_md.data)
 
         srch = self.client.get(path + "search?q=retrieval+practice")
-        self.assertIn(b"Scientific synthesis", srch.data)
+        self.assertIn(b"<h2>Overview</h2>", srch.data)
         self.assertIn(b"[1]", srch.data)
 
     def test_chunk_pages_book_chapter_numbers_and_dash_repair(self):
@@ -220,7 +220,8 @@ class ScaleAndSemanticTests(Workspace):
 
         page = self.client.get(f"/projects/1/sources/{sid}/summary")
         self.assertEqual(page.status_code, 200)
-        self.assertIn(b"100% Source-Verified", page.data)
+        self.assertNotIn(b"Source-Verified", page.data)
+        self.assertIn(b"Active recall is defined", page.data)
         self.assertIn(b"Cognitive Science Volume", page.data)
         self.assertNotIn(b"Cataloging-in-Publication", page.data)
 
@@ -440,7 +441,7 @@ class ScaleAndSemanticTests(Workspace):
                 ensure_project_vectors(conn, 1)
                 count = build(conn, 1)
                 self.assertGreaterEqual(count, 16)
-                book_plan = compile_book_plan(conn, 1, "My first project")
+                book_plan = compile_book_plan(conn, 1, "My library")
 
             self.assertLess(len(book_plan["chapters"]), 16)
             self.assertGreaterEqual(len(book_plan["chapters"]), 8)
@@ -464,7 +465,7 @@ class ScaleAndSemanticTests(Workspace):
 
         book_html = self.client.get("/projects/1/book")
         self.assertEqual(book_html.status_code, 200)
-        self.assertIn(b"My first project", book_html.data)
+        self.assertIn(b"My library", book_html.data)
         self.assertIn(b"From the Other Books", book_html.data)
         self.assertIn(b"Where the Books Differ", book_html.data)
         self.assertIn(b"Now You Try!", book_html.data)
@@ -473,7 +474,7 @@ class ScaleAndSemanticTests(Workspace):
 
         book_md = self.client.get("/projects/1/book.md")
         self.assertEqual(book_md.status_code, 200)
-        self.assertIn(b"# My first project", book_md.data)
+        self.assertIn(b"# My library", book_md.data)
         self.assertIn(b"**FROM THE OTHER BOOKS**", book_md.data)
         self.assertIn(b"**WHERE THE BOOKS DIFFER**", book_md.data)
         self.assertIn(b"**NOW YOU TRY!", book_md.data)
@@ -489,7 +490,7 @@ class ScaleAndSemanticTests(Workspace):
         reader = PdfReader(BytesIO(book_pdf.data))
         self.assertGreaterEqual(len(reader.pages), 4)
         pdf_text = " ".join(" ".join((page.extract_text() or "").split()) for page in reader.pages)
-        self.assertIn("My first project", pdf_text)
+        self.assertIn("My library", pdf_text)
         first_ch_title = book_plan["chapters"][0]["title"]
         self.assertIn(first_ch_title, pdf_text)
 

@@ -2,14 +2,13 @@
 {% block title %}Library{% endblock %}
 {% block content %}
 {% set books = sources|rejectattr("kind","equalto","web")|list %}
-<div class="row"><h1>Your library</h1>
-{% if not sources %}<form method="post" action="/sample"><button class="soft">Try a sample</button></form>
-{% else %}<a href="{{url_for('editions.history',pid=pid)}}">View saved books →</a>{% endif %}</div>
-<p class="intro">Choose what to read. Every excerpt links back to its page.</p>
+{% set has_uploads = books|selectattr('kind','equalto','book')|list|length > 0 %}
+<h1>Your library</h1>
+<p class="intro">Add your reading material, then choose books for a summary or study book.</p>
 <form id="upload" method="post" enctype="multipart/form-data">
 <div class="drop">
 <div>
-<h2 id="drop-title">Drop your books here</h2>
+<h2>Drop your books here</h2>
 <p>PDF, Markdown or text · Up to 100 MB at a time</p>
 <button id="pick" type="button">＋ &nbsp; Choose files</button>
 </div>
@@ -20,95 +19,61 @@
 </form>
 {% if sources %}
 <div class="row subtitle"><h2>Sources <span class="count">{{sources|length}}</span></h2>
-{% if books %}<label class="check"><input type="checkbox" id="all" checked>Select all</label>{% endif %}</div>
+{% if books %}<label class="check"><input type="checkbox" id="all">Select all</label>{% endif %}</div>
 <div class="shelf">
 {% for s in sources %}
 <div class="volume">
   <label class="volume-info">
-    {% if s.kind!='web' %}<input type="checkbox" name="source" value="{{s.id}}" form="make" checked>{% endif %}
+    {% if s.kind!='web' %}<input type="checkbox" name="source" value="{{s.id}}" form="make" {% if not has_uploads or s.kind != "sample" %}checked{% endif %}>{% endif %}
     <span class="spine hue-{{loop.index0 % 3}}" aria-hidden="true">{{s.title[0]|upper}}</span>
     <span><strong>{{s.title}}</strong>
     <small>{% if s.kind=='web' %}Wikipedia · Search only{% else %}
-    {{s.readable}} / {{s.page_count}} pages · {{"{:,}".format(s.words)}} words
+    {% if s.kind == 'sample' %}Sample · {% endif %}{{s.page_count}} page{{'s' if s.page_count!=1}}
     {% if s.kind == 'book' and s.readable < s.page_count %} · {{s.page_count - s.readable}} skipped (no selectable text){% endif %}
     {% endif %}</small></span>
   </label>
   <div class="row">
     {% if s.kind=='web' %}<a href="{{s.uri}}" target="_blank" rel="noopener noreferrer">Article ↗</a>
-    {% else %}<a href="{{url_for('intake.source_summary',pid=pid,sid=s.id)}}">Read digest</a>{% endif %}
-    <form method="post" action="{{url_for('intake.remove_source',pid=pid,sid=s.id)}}" onsubmit="return confirm('Remove this source and its saved editions from this project?')"><button class="remove" title="Remove source" aria-label="Remove {{s.title}}">×</button></form>
+    {% else %}<a href="{{url_for('intake.source_summary',pid=pid,sid=s.id)}}">Preview</a>{% endif %}
+    <form method="post" action="{{url_for('intake.remove_source',pid=pid,sid=s.id)}}" onsubmit="return confirm('Remove this source and all saved books and summaries that use it?')"><button class="remove" title="Remove source" aria-label="Remove {{s.title}}">×</button></form>
   </div>
 </div>
 {% endfor %}
 </div>
 {% if books %}
 <form id="make" class="composer" method="post" action="{{url_for('editions.create',pid=pid)}}">
-<div class="row"><h2 id="selection" aria-live="polite"></h2>
-<label class="check">Run on
-<select name="engine" id="engine">
-<option value="local">This device</option>
-<option value="kaggle" disabled>Kaggle</option>
-</select></label></div>
-<p>A summary picks one excerpt per chapter. A study book includes up to four.</p>
-<label class="check consent" hidden><input type="checkbox" name="consent" value="yes">I agree to send numeric sentence features to a private Kaggle notebook. This requests GPU time and uses Kaggle CPU if CUDA is unavailable. The notebook stays in my account.</label>
-<div class="actions">
-<button name="mode" value="summary">Summarize selected</button>
-<button class="soft" name="mode" value="book">Generate book</button>
-<a class="setup" href="{{url_for('editions.history',pid=pid)}}#compute">Kaggle details</a></div>
+<div class="row">
+  <strong id="selection" aria-live="polite"></strong>
+  <div class="actions">
+    <select name="engine" id="engine" aria-label="Where to process your books" data-url="{{url_for('editions.connection',pid=pid)}}">
+      <option value="local">This device</option>
+      <option value="cloud">Cloud processing</option>
+    </select>
+    <button class="soft" name="mode" value="summary">Summarize</button>
+    <button name="mode" value="book">Create book</button>
+  </div>
+</div>
+<div id="remote-options" hidden>
+  <div class="row">
+    <small id="connection" role="status"></small>
+    <button type="button" class="soft" id="retry">Check again</button>
+  </div>
+  <label class="check consent" hidden>
+    <input type="checkbox" name="consent" value="yes">
+    I agree to share numerical patterns from the selected books with the connected cloud service. This uses my allowance. The files stay on this device, and the processed data stays in my cloud account until I remove it.
+  </label>
+</div>
 </form>
 {% endif %}
-<div class="row extras">
-<a href="{{url_for('search.find',pid=pid)}}">Search all sources</a>
-<a href="{{url_for('curriculum.show',pid=pid)}}">Curriculum and flashcards</a>
-{% if stats.embedded < stats.passages %}
-<form method="post" action="{{url_for('intake.reindex_vectors',pid=pid)}}"><button class="soft">Sync search index</button></form>{% endif %}
-</div>
-{% else %}
-<div class="first-run"><b>Start with a book or try the sample.</b><p>After indexing, select one or more books to create a summary. Your editions are saved in this project.</p></div>
 {% endif %}
-<script>
-const input=document.querySelector('#books'), box=document.querySelector('.drop'), pick=document.querySelector('#pick');
-pick.onclick=()=>input.click();
-function upload(){
-  if (!input.files.length) return;
-  pick.disabled=true;
-  pick.textContent="Indexing…";
-  document.querySelector('#drop-title').textContent=input.files.length===1?"Reading your file…":"Reading your files…";
-  document.querySelector('#upload').requestSubmit();
-}
-input.onchange=upload;
-box.ondragover=e=>{e.preventDefault();box.classList.add('hover')};
-box.ondragleave=()=>box.classList.remove('hover');
-box.ondrop=e=>{e.preventDefault();input.files=e.dataTransfer.files;upload()};
-
-const make=document.querySelector('#make');
-if(make){
-  const all=document.querySelector('#all'), choices=[...document.querySelectorAll('[name=source]')];
-  function update(){
-    const n=choices.filter(c=>c.checked).length;
-    all.indeterminate=n>0 && n<choices.length;
-    all.checked=n===choices.length;
-    document.querySelector('#selection').textContent=n+' book'+(n===1?'':'s')+' selected';
-    make.querySelectorAll('button').forEach(b=>b.disabled=!n);
-    const remote=document.querySelector('#engine').value==='kaggle';
-    make.querySelector('.consent').hidden=!remote;
-    const consent=make.querySelector('[name=consent]');
-    consent.required=remote;
-    if(!remote) consent.checked=false;
-  }
-  all.onchange=()=>{choices.forEach(c=>c.checked=all.checked);update()};
-  choices.forEach(c=>c.onchange=update);
-  document.querySelector('#engine').onchange=update;
-  make.onsubmit=e=>{
-    if(make.dataset.busy){e.preventDefault();return}
-    make.dataset.busy='true';
-    if(e.submitter) e.submitter.textContent='Preparing…';
-  };
-  window.addEventListener('pageshow',()=>{delete make.dataset.busy;
-    make.querySelector('[name=consent]').checked=false;
-    make.querySelector('[value=summary]').textContent='Summarize selected';
-    make.querySelector('[value=book]').textContent='Generate book';update()});
-  update();
-}
-</script>
+{% if others %}
+<details class="older-libraries">
+  <summary>Other saved libraries</summary>
+  {% for other in others %}
+  <a href="{{url_for('intake.library',pid=other.id)}}">
+    {{other.example}}{% if other.count > 1 %} and {{other.count - 1}} more{% endif %}
+  </a>
+  {% endfor %}
+</details>
+{% endif %}
 {% endblock %}

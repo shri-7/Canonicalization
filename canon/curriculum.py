@@ -383,22 +383,21 @@ def outline(conn, project_id):
     return list(lessons.values())
 
 
-@bp.route("/projects/<int:pid>/curriculum", methods=["GET", "POST"])
+@bp.route("/curriculum", methods=["GET", "POST"])
 def show(pid):
     if request.method == "POST":
         conn = db()
         with conn:
             count = build(conn, pid)
-        flash(f"Built {count} canonical lessons." if count else "Add a source first.")
+        flash(f"Created {count} lessons." if count else "Add a source first.")
         return redirect(url_for("curriculum.show", pid=pid))
     conn = db()
     sources = conn.execute("SELECT count(*) FROM sources WHERE project_id=?", (pid,)).fetchone()[0]
     lessons = outline(conn, pid)
-    cross_source = sum(1 for item in lessons if item["source_count"] > 1)
-    return render_template("curriculum.html", lessons=lessons, sources=sources, cross_source=cross_source)
+    return render_template("curriculum.html", lessons=lessons, sources=sources)
 
 
-@bp.get("/projects/<int:pid>/book")
+@bp.get("/book")
 def book(pid):
     from .book_compiler import compile_book_plan
 
@@ -409,7 +408,7 @@ def book(pid):
         with conn:
             build(conn, pid)
     with conn:
-        book_plan = compile_book_plan(conn, pid, g.project["name"])
+        book_plan = compile_book_plan(conn, pid, g.library["name"])
     return render_template(
         "book.html",
         book_plan=book_plan,
@@ -427,7 +426,7 @@ def book(pid):
     )
 
 
-@bp.get("/projects/<int:pid>/book.pdf")
+@bp.get("/book.pdf")
 def export_book_pdf(pid):
     """Render and download the compiled textbook as an A5 typeset PDF with TOC, bookmarks, boxes, and Index."""
     from .book_compiler import compile_book_plan
@@ -440,9 +439,9 @@ def export_book_pdf(pid):
         with conn:
             build(conn, pid)
     with conn:
-        book_plan = compile_book_plan(conn, pid, g.project["name"])
+        book_plan = compile_book_plan(conn, pid, g.library["name"])
     pdf_bytes = render_curriculum_pdf(book_plan)
-    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", g.project["name"]).strip("_") or "curriculum_book"
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", g.library["name"]).strip("_") or "curriculum_book"
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
@@ -450,7 +449,7 @@ def export_book_pdf(pid):
     )
 
 
-@bp.get("/projects/<int:pid>/book.md")
+@bp.get("/book.md")
 def export_book(pid):
     """Export the full compiled textbook (Intro, Part I Digests, Part II Macro-Chapters, Conclusion, Glossary, Index)."""
     from .book_compiler import compile_book_plan
@@ -462,13 +461,13 @@ def export_book(pid):
         with conn:
             build(conn, pid)
     with conn:
-        book_plan = compile_book_plan(conn, pid, g.project["name"])
+        book_plan = compile_book_plan(conn, pid, g.library["name"])
     book_summaries = book_plan["book_summaries"]
     chapters = book_plan["chapters"]
     intro = book_plan["introduction"]
 
     lines = [
-        f"# {markdown_text(g.project['name'])}",
+        f"# {markdown_text(g.library['name'])}",
         "",
         f"*{markdown_text(book_plan['subtitle'])}*",
         "",
@@ -562,9 +561,9 @@ def export_book(pid):
     )
 
 
-@bp.get("/projects/<int:pid>/curriculum.md")
+@bp.get("/curriculum.md")
 def export(pid):
-    lines = ["# " + markdown_text(g.project["name"])]
+    lines = ["# " + markdown_text(g.library["name"])]
     for index, lesson in enumerate(outline(db(), pid), 1):
         lines.append(f"\n## {index}. {markdown_text(lesson['title'])}\n")
         lines.append(f"**Study point** — {markdown_text(lesson['study_point'])}\n")
@@ -588,7 +587,7 @@ def export(pid):
                     headers={"Content-Disposition": "attachment; filename=curriculum.md"})
 
 
-@bp.get("/projects/<int:pid>/flashcards.csv")
+@bp.get("/flashcards.csv")
 def export_flashcards(pid):
     """Export Anki-compatible CSV flashcards from canonical lessons."""
     buf = io.StringIO()

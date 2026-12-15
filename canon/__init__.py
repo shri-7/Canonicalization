@@ -1,13 +1,12 @@
 import os
-from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlparse
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, abort, g, jsonify, redirect, request, url_for
 
 from . import curriculum, editions, intake, search
-from .db import Passage, add_source, close, db, initialize, project_stats
-from .embeddings import active_model_name, compute_backend_label, ensure_project_vectors
+from .db import close, db, initialize, project_stats
+from .embeddings import active_model_name, compute_backend_label
 from .summarizer import ensure_project_summaries
 
 
@@ -30,19 +29,24 @@ def create_app(config=None):
     with app.app_context():
         initialize()
     for module in (intake, search, curriculum, editions):
-        app.register_blueprint(module.bp)
+        suffix = module.bp.url_prefix or ""
+        app.register_blueprint(module.bp, url_prefix="/library/<int:pid>" + suffix)
+        # Keep existing bookmarks and pending submissions usable after the UI change.
+        app.register_blueprint(module.bp, name_prefix="legacy", url_prefix="/projects/<int:pid>" + suffix)
 
     @app.before_request
     def load():
         if request.method == "POST" and request.origin and urlparse(request.origin).netloc != request.host:
             abort(403)
-        if request.endpoint == "static":
-            return
-        g.projects = db().execute("SELECT * FROM projects ORDER BY id DESC").fetchall()
         pid = (request.view_args or {}).get("pid")
-        g.project = next((p for p in g.projects if p["id"] == pid), None)
-        if pid is not None and g.project is None:
+        if pid is None:
+            return
+        library = db().execute("SELECT id, name FROM projects WHERE id=?", (pid,)).fetchone()
+        if library is None:
             abort(404)
+        g.library = dict(library)
+        if library["name"] == "My first project":
+            g.library["name"] = "My library"
 
     @app.errorhandler(413)
     def too_large(_error):
@@ -50,43 +54,16 @@ def create_app(config=None):
 
     @app.get("/")
     def home():
-        return redirect(url_for("intake.library", pid=g.projects[0]["id"]))
-
-    @app.post("/projects")
-    def new_project():
-        name = request.form.get("name", "").strip()
-        if not 1 <= len(name) <= 80:
-            flash("Use a project name of 1–80 characters.")
-            return redirect(url_for("home"))
-        with db() as conn:
-            pid = conn.execute("INSERT INTO projects(name) VALUES(?)", (name,)).lastrowid
-        return redirect(url_for("intake.library", pid=pid))
-
-    @app.post("/sample")
-    def sample():
-        books = {
-            "Study strategies": [
-                ("Retrieval practice", "Close the textbook and recall its main argument. Check the answer against the source."),
-                ("Spacing", "Spread study sessions across several days. Return to difficult questions more often."),
-            ],
-            "Memory workshop": [
-                ("Retrieval practice", "A short self-test reveals gaps in memory. Use feedback to correct mistakes."),
-                ("Interleaving", "Alternate between different kinds of problems to practise choosing a method."),
-            ],
-        }
-        with db() as conn:
-            pid = conn.execute("INSERT INTO projects(name) VALUES('Learning & memory')").lastrowid
-            for title, items in books.items():
-                add_source(conn, pid, kind="sample", title=title, digest=sha256(title.encode()).hexdigest(),
-                           page_count=len(items), passages=[Passage(i,h,b) for i,(h,b) in enumerate(items,1)])
-            ensure_project_vectors(conn, pid)
-            curriculum.build(conn, pid)
-        flash("Sample loaded in a separate project. Try searching for retrieval practice.")
-        return redirect(url_for("intake.library", pid=pid))
+        # Prefer the newest populated library on installations with older collections.
+        row = db().execute("""SELECT id FROM projects p
+                            ORDER BY EXISTS (SELECT 1 FROM sources s WHERE s.project_id=p.id) DESC,
+                            p.id DESC LIMIT 1""").fetchone()
+        return redirect(url_for("intake.library", pid=row["id"]))
 
     @app.get("/projects/<int:pid>/team")
     def team(pid):
-        return render_template("team.html")
+        # Older bookmarks should open the project without exposing sprint instructions.
+        return intake.library(pid)
 
     @app.get("/api/projects/<int:pid>/stats")
     def api_stats(pid):

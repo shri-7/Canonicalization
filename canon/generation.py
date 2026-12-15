@@ -119,8 +119,7 @@ def generate_with_provider(query, hits):
             return ans, f"Ollama ({ollama_model})"
 
     return (
-        "Local model unavailable. Start llama-server on port 8080 or Ollama on port 11434, "
-        "or use the synthesized excerpts below.",
+        "Local model unavailable. You can still read the matching passages below.",
         "unavailable",
     )
 

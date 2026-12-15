@@ -1,18 +1,18 @@
-"""Submit a one-shot, private Kaggle script via the authenticated official CLI."""
+"""Submit a one-shot, private Kaggle notebook via the authenticated official CLI."""
 import base64
-import json
 import csv
-import time
-from threading import Lock
-
-from flask import current_app, has_app_context, has_request_context, request
+import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Lock
+import time
 import zlib
+
+from flask import current_app, has_app_context, has_request_context, request
 
 
 class BatchError(Exception):
@@ -45,25 +45,33 @@ def connection(refresh=False):
 
 def _probe():
     if not cli_path():
-        return {"error": "Install the Kaggle CLI to connect."}
+        return {"error": "Cloud processing is not set up on this device."}
     try:
         config = _command("config", "view", timeout=5)
     except BatchError:
-        return {"error": "Sign in to Kaggle on this device."}
+        return {"error": "Sign in to the cloud service on this device."}
     match = re.search(r"^- username: ([a-zA-Z0-9_]{2,50})\s*$", config, re.M)
     if not match or match[1] == "None":
-        return {"error": "Sign in to Kaggle on this device."}
+        return {"error": "Sign in to the cloud service on this device."}
     try:
         data = _command("quota", "--csv", timeout=10)
         gpu = next(row for row in csv.DictReader(data.splitlines()) if row["resource"] == "GPU")
         return dict(connected=True, username=match[1].lower(), remaining=gpu["remaining"],
                     total=gpu["total"], refresh_at=gpu["refreshAt"])
     except (BatchError, KeyError, StopIteration, csv.Error):
-        return {"error": "Could not verify your GPU quota. Check your connection and try again."}
+        return {"error": "Could not check your cloud allowance. Check your connection and try again."}
+
+
+def has_time(status):
+    try:
+        return float(status["remaining"].removesuffix("h")) > 0
+    except (KeyError, AttributeError, ValueError):
+        return False
 
 
 def owner():
-    return connection().get("username")
+    status = connection()
+    return status.get("username") if has_time(status) else None
 
 
 def _cli(*args):
@@ -73,12 +81,12 @@ def _cli(*args):
 def _command(*args, timeout=60):
     cli = cli_path()
     if not cli:
-        raise BatchError("Install the Kaggle CLI and restart the app.")
+        raise BatchError("Cloud processing is unavailable on this device.")
     try:
         completed = subprocess.run([cli, *args], capture_output=True,
                                    stdin=subprocess.DEVNULL, timeout=timeout, text=True, check=True)
     except (subprocess.SubprocessError, OSError, UnicodeError) as exc:
-        raise BatchError("Could not contact Kaggle. Check login, network and GPU quota.") from exc
+        raise BatchError("Cloud processing is unavailable. Check your connection and try again.") from exc
     return completed.stdout
 
 
@@ -86,7 +94,7 @@ def submit(kernel, payload):
     code = Path(__file__).with_name("study_rank.py").read_text(encoding="utf8")
     encoded = base64.b64encode(zlib.compress(json.dumps(payload).encode())).decode("ascii")
     if len(encoded) > 800_000:
-        raise BatchError("Selection too large for one script. Split it or run locally.")
+        raise BatchError("Select fewer books or choose This device.")
     code += f"\nimport base64, json, zlib\nrun_job(json.loads(zlib.decompress(base64.b64decode('{encoded}'))))\n"
     metadata = dict(id=kernel, title=kernel.split("/")[1].replace("-", " "),
                     code_file="rank.ipynb", language="python", kernel_type="notebook",
@@ -101,14 +109,14 @@ def submit(kernel, payload):
         (root / "kernel-metadata.json").write_text(json.dumps(metadata), encoding="utf8")
         result = _cli("push", "--accelerator", "NvidiaTeslaT4", "-p", directory)
     if "successfully pushed" not in result or kernel not in result:
-        raise BatchError("Kaggle did not confirm submission. Check your notebooks before retrying.")
+        raise BatchError("We couldn’t confirm submission. Check your cloud account before retrying.")
 
 
 def check(kernel):
     output = _cli("status", kernel)
     match = re.search(r'has status "(?:KernelWorkerStatus\.)?([A-Z_]+)"', output)
     if not match:
-        raise BatchError("Could not read Kaggle status. Refresh to retry.")
+        raise BatchError("We couldn’t check progress. Refresh to try again.")
     state = match.group(1)
     if state in ("QUEUED", "NEW_SCRIPT", "RUNNING"):
         return ("running" if state == "RUNNING" else "queued"), None
@@ -122,4 +130,4 @@ def check(kernel):
                 return "failed", None
             return "ready", json.loads(path.read_text(encoding="utf8"))
         except (OSError, ValueError) as exc:
-            raise BatchError("No readable result yet. Check the job on Kaggle and refresh.") from exc
+            raise BatchError("Your result is not available yet. Refresh to try again.") from exc

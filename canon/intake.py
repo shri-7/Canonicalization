@@ -5,12 +5,12 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from pypdf import PdfReader
 
-from .db import Passage, add_source, db, delete_source, list_sources, project_stats
-from .embeddings import active_model_name, ensure_project_vectors, remote_embed_url
-from .summarizer import ensure_project_summaries, summarize_source
+from .db import Passage, add_source, db, delete_source, list_sources
+from .embeddings import ensure_project_vectors, remote_embed_url
+from .summarizer import summarize_source
 
 bp = Blueprint("intake", __name__)
 
@@ -424,7 +424,7 @@ def parse_text(data, *, is_markdown=False):
     return page_count, passages
 
 
-@bp.route("/projects/<int:pid>/", methods=["GET", "POST"])
+@bp.route("/", methods=["GET", "POST"])
 def library(pid):
     conn = db()
     if request.method == "POST":
@@ -440,7 +440,7 @@ def library(pid):
             digest = sha256(data).hexdigest()
             if conn.execute("SELECT 1 FROM sources WHERE project_id=? AND digest=?",
                             (pid, digest)).fetchone():
-                flash(f"{title} is already indexed.")
+                flash(f"{title} is already in your library.")
                 continue
             try:
                 if ext in {".md", ".markdown"}:
@@ -463,38 +463,26 @@ def library(pid):
                     if not remote_embed_url():
                         ensure_project_vectors(conn, pid, batch_limit=1000)
         if added:
-            flash(f"Indexed {added} source(s). Select books to make a summary or study book.")
+            flash(f"Added {added} {'file' if added == 1 else 'files'} to your library.")
         return redirect(url_for("intake.library", pid=pid))
-    stats = project_stats(conn, pid)
-    return render_template(
-        "library.html",
-        sources=list_sources(conn, g.project["id"]),
-        lessons=stats["lessons"],
-        stats=stats,
-        embed_model=active_model_name(),
-    )
+    # Older installations can have multiple independent sets of books.
+    others = conn.execute(
+        """SELECT p.id, count(*) AS count, min(s.title) AS example
+           FROM projects p JOIN sources s ON p.id=s.project_id
+           WHERE p.id<>? GROUP BY p.id ORDER BY p.id DESC""", (pid,)).fetchall()
+    return render_template("library.html", sources=list_sources(conn, pid), others=others)
 
 
-@bp.post("/projects/<int:pid>/sources/<int:sid>/delete")
+@bp.post("/sources/<int:sid>/delete")
 def remove_source(pid, sid):
     conn = db()
     with conn:
         deleted = delete_source(conn, pid, sid)
-    flash("Removed source and cleared stale outline." if deleted else "Source not found.")
+    flash("Removed source. Rebuild your lessons to update the outline." if deleted else "Source not found.")
     return redirect(url_for("intake.library", pid=pid))
 
 
-@bp.post("/projects/<int:pid>/reindex")
-def reindex_vectors(pid):
-    conn = db()
-    with conn:
-        updated = ensure_project_vectors(conn, pid, batch_limit=5000)
-    flash(f"Indexed {updated} passage vector(s) using {active_model_name()}." if updated
-          else "All passage vectors are already up to date.")
-    return redirect(url_for("intake.library", pid=pid))
-
-
-@bp.get("/projects/<int:pid>/sources/<int:sid>/summary")
+@bp.get("/sources/<int:sid>/summary")
 def source_summary(pid, sid):
     conn = db()
     with conn:
@@ -502,13 +490,3 @@ def source_summary(pid, sid):
     if not summary:
         abort(404)
     return render_template("summary.html", summary=summary)
-
-
-@bp.post("/projects/<int:pid>/summarize")
-def summarize_all(pid):
-    conn = db()
-    with conn:
-        summaries = ensure_project_summaries(conn, pid, force=True)
-    flash(f"Generated faithful summaries for {len(summaries)} source(s)." if summaries
-          else "Add a source first.")
-    return redirect(url_for("intake.library", pid=pid))

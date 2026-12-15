@@ -112,7 +112,7 @@ class WikipediaTests(Workspace):
             self.assertFalse(conn.execute("SELECT 1 FROM lessons WHERE project_id=2").fetchone())
         self.client.post("/projects/2/curriculum")
         duplicate = self.submit(" Working  memory ")
-        self.assertIn(b"already in the project", duplicate.data)
+        self.assertIn(b"already in your library", duplicate.data)
         self.https.assert_called_once()
         with self.app.app_context():
             self.assertEqual(db().execute("SELECT count(*) FROM sources").fetchone()[0], 3)
@@ -273,13 +273,13 @@ class SearchHandoffTests(Workspace):
             lesson_id = row[0]
         local = self.client.get(path, query_string={"q": "spacing", "lesson": lesson_id})
         self.assertIn(b"Searching lesson", local.data)
-        self.assertIn(b"/projects/2/curriculum#source-", local.data)
+        self.assertIn(b"/library/2/curriculum#source-", local.data)
         other = self.client.get(path, query_string={"q": "retrieval", "lesson": lesson_id})
         self.assertIn(b"No matching passages", other.data)
         self.assertNotIn(b"Memory workshop", other.data)
         foreign = self.client.get("/projects/1/search", query_string={"q": "spacing", "lesson": lesson_id})
         self.assertEqual(foreign.status_code, 303)
-        self.assertEqual(foreign.location, "/projects/1/curriculum")
+        self.assertEqual(foreign.location, "/library/1/curriculum")
 
     @patch("canon.search.generate")
     def test_model_only_receives_lesson_text(self, model):

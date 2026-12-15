@@ -55,31 +55,29 @@
   {% if chapters %}
   <div class="book-hero">
     <div class="row no-print" style="margin-bottom:12px">
-      <div class="book-kicker">Authored Scientific Edition</div>
+      <div class="book-kicker">Course book</div>
       <div class="row" style="gap:10px;flex-wrap:wrap">
-        <a class="pill active" href="{{url_for('curriculum.export_book_pdf',pid=pid)}}">Download Typeset PDF ↓</a>
-        <a class="soft" href="{{url_for('curriculum.export_book',pid=pid)}}" style="text-decoration:none;padding:8px 14px;border-radius:10px">Download Book (.md) ↓</a>
-        <button class="soft" type="button" onclick="window.print()">Print Page</button>
+        <a class="pill active" href="{{url_for('curriculum.export_book_pdf',pid=pid)}}">Download PDF ↓</a>
+        <a class="soft" href="{{url_for('curriculum.export_book',pid=pid)}}" style="text-decoration:none;padding:8px 14px;border-radius:10px">Markdown ↓</a>
+        <button class="soft" type="button" onclick="window.print()">Print</button>
       </div>
     </div>
-    <a class="no-print" href="{{url_for('intake.library',pid=pid)}}">Select specific books instead →</a>
-    <h1>{{g.project.name}}</h1>
+    <h1>{{g.library.name}}</h1>
     {% if book_plan and book_plan.subtitle %}<p class="book-sub">{{book_plan.subtitle}}</p>{% endif %}
     <div class="book-meta">
-      {{book_summaries|length}} book digest{{'s' if book_summaries|length != 1}} · {{chapters|length}} chapters · ~{{read_mins}} min read ({{'{:,}'.format(total_words)}} words)
+      {{book_summaries|length}} book digest{{'s' if book_summaries|length != 1}} · {{chapters|length}} chapters · ~{{read_mins}} min read
     </div>
   </div>
 
   {% if introduction and introduction.paragraphs %}
   <article class="chapter" id="introduction">
-    <div class="chapter-label">Front Matter</div>
     <h2>Introduction{% if introduction.hook_title %}: {{introduction.hook_title}}{% endif %}</h2>
     <div class="intro-prose">
       {% for para in introduction.paragraphs %}<p>{{para}}</p>{% endfor %}
     </div>
     {% if introduction.arcs %}
     <div class="chapter-review">
-      <h3>Three-Step Learning Arc</h3>
+      <h3>Reading plan</h3>
       <ul>
         {% for arc in introduction.arcs %}
         <li><strong>{{arc.name}}</strong> ({{arc.chapter_range}}): {{arc.summary}}</li>
@@ -125,7 +123,6 @@
   <article class="chapter" id="chapter-{{ch.chapter_no}}">
     <div class="row">
       <div class="chapter-label">{% if ch.kicker %}{{ch.kicker}} · {% endif %}Chapter {{ch.chapter_no}}</div>
-      <small style="color:#145238;font-weight:700">{{(ch.grounding_score * 100)|round|int}}% word overlap</small>
     </div>
     <h2>{{ch.title}}</h2>
     <div class="chapter-sub">{{ch.subtitle}}</div>
@@ -258,11 +255,11 @@
 
   {% elif sources %}
   <div class="card empty">
-    Your library has {{sources}} source(s). <a href="{{url_for('curriculum.show',pid=pid)}}">Build the curriculum</a> to generate your authored book.
+    <a href="{{url_for('curriculum.show',pid=pid)}}">Create lessons</a> to start your course book.
   </div>
   {% else %}
   <div class="card empty">
-    Upload PDFs or notes in the <a href="{{url_for('intake.library',pid=pid)}}">Library</a> first, then open Book view to read your synthesized edition.
+    Upload PDFs or notes in the <a href="{{url_for('intake.library',pid=pid)}}">Library</a> to create a course book.
   </div>
   {% endif %}
 </div>

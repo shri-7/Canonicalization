@@ -10,7 +10,7 @@ from . import kaggle_batch, study_rank
 from .db import db
 from .summarizer import BACK_MATTER_HEADINGS, STOP, is_back_or_front_matter
 
-bp = Blueprint("editions", __name__, url_prefix="/projects/<int:pid>/editions")
+bp = Blueprint("editions", __name__, url_prefix="/editions")
 
 NUMBERED = re.compile(r"^(?:chapter|unit|part)\s+(\d+|[ivxlcdm]+)\b[\s.:·–—-]*(.*)$", re.I)
 QUALIFIER = re.compile(r"\b(?:not|no|never|cannot|however|although|unless|limited|uncertain|except)\b", re.I)
@@ -201,8 +201,12 @@ def _run_sources(conn, pid, job):
 
 @bp.post("/connection")
 def connection(pid):
-    """Return only public account and accelerator fields to the local UI."""
-    return kaggle_batch.connection(refresh=request.form.get("refresh") == "yes")
+    """Keep provider details and account identifiers on the server."""
+    status = kaggle_batch.connection(refresh=request.form.get("refresh") == "yes")
+    if not status:
+        return {}
+    connected = bool(status.get("connected"))
+    return dict(connected=connected, available=connected and kaggle_batch.has_time(status))
 
 
 @bp.get("/")
@@ -210,7 +214,7 @@ def history(pid):
     runs = db().execute(
         """SELECT e.*, (SELECT group_concat(s.title, ', ') FROM edition_sources es
            JOIN sources s ON s.id=es.source_id WHERE es.edition_id=e.id AND s.project_id=e.project_id) titles
-           FROM editions e WHERE e.project_id=? ORDER BY e.rowid DESC""", (pid,)).fetchall()
+           FROM editions e WHERE e.project_id=? AND e.mode IN ('book', 'summary') ORDER BY e.rowid DESC""", (pid,)).fetchall()
     return render_template("editions.html", runs=runs)
 
 
@@ -219,15 +223,21 @@ def create(pid):
     conn = db()
     mode = request.form.get("mode")
     engine = request.form.get("engine", "local")
+    # Keep the stored engine identifier compatible with existing editions.
+    if engine == "cloud":
+        engine = "kaggle"
     if mode not in {"summary", "book", "experiment"} or engine not in {"local", "kaggle"}:
         abort(400)
     if mode == "experiment" and engine != "kaggle":
         abort(400)
     if engine == "kaggle" and request.host.split(":")[0] not in ("localhost", "127.0.0.1"):
-        abort(403, "Launch Kaggle runs from the local app.")
+        abort(403, "Use cloud processing from this device.")
+    if engine == "kaggle" and request.form.get("consent") != "yes":
+        abort(400, "Confirm cloud processing before continuing.")
     account = kaggle_batch.owner() if engine == "kaggle" else None
-    if engine == "kaggle" and (not account or request.form.get("consent") != "yes"):
-        abort(400, "Configure Kaggle and confirm this private run first.")
+    if engine == "kaggle" and not account:
+        flash("Cloud processing is unavailable. Try again or choose This device.")
+        return redirect(url_for("intake.library", pid=pid), 303)
     sources = [] if mode == "experiment" else _sources(conn, pid, request.form.getlist("source"))
     groups, digest = _inputs(conn, pid, sources, mode)
     if not groups and sources:
@@ -261,10 +271,10 @@ def create(pid):
 
 def _device_message(result):
     if result.get("device") == "cuda":
-        return "Kaggle completed this run on a CUDA GPU."
+        return "Cloud processing finished on GPU."
     if result.get("device") == "cpu":
-        return "Kaggle completed this run on CPU because CUDA was unavailable."
-    return "Kaggle did not report the hardware used for this run."
+        return "Cloud processing finished on CPU."
+    return "Hardware details are unavailable."
 
 
 @bp.post("/<job>/check")
@@ -286,7 +296,7 @@ def check(pid, job):
                     and result.get("fingerprint") == run["fingerprint"]):
                 flash(_device_message(result))
             else:
-                flash("No matching hardware report available on Kaggle.")
+                flash("No matching hardware report is available.")
     elif run["state"] in ("queued", "running"):
         try:
             state, result = kaggle_batch.check(run["kernel"])
@@ -302,11 +312,112 @@ def check(pid, job):
                     if digest != run["fingerprint"]:
                         raise ValueError("Stale edition")
                     _save_result(conn, run, groups, result)
-                    flash(_device_message(result))
+                    if run["mode"] == "experiment":
+                        flash(_device_message(result))
                 except ValueError:
                     conn.execute("UPDATE editions SET state='failed' WHERE id=?", (job,))
-                    flash("Kaggle returned incomplete or mismatched results. Run again locally.")
+                    flash("We couldn’t verify the result. Try again using This device.")
     return redirect(target, 303)
+
+
+# Exports are a reading copy. Keep the stored offsets and the evidence reader intact.
+_PAGE_TITLE = re.compile(r"(?i)(?:pages?|pp?\.?)\s*\d+(?:\s*[-–—]\s*\d+)?$|key ideas$|chapter\s+\d+$")
+_MARKER = re.compile(r"^(?:(?:[•▪●*]|[–—-](?=\s)|\(?\d{1,3}[.)](?!\d))\s*)+")
+_CITATION = re.compile(
+    r"\s*(?:\((?:pp?\.|pages?)\s*\d+(?:\s*[-–,]\s*\d+)*\)|"
+    r"\[\d+(?:\s*[-–]\s*\d+)*\]|\([A-Z][\w'-]+(?: et al\.)?,?\s+(?:19|20)\d\d[a-z]?\))"
+)
+
+
+def _heading(text):
+    text = _MARKER.sub("", _CITATION.sub("", " ".join(text.split()))).strip(" :")
+    text = re.sub(r"\s+Problem Description$", "", text).replace("∗", "*")
+    text = re.sub(r"^(?:Chapter|Section|Module)\s+\d+\s*[-.:– ]+\s*", "", text, flags=re.I)
+    if (not text or _PAGE_TITLE.fullmatch(text) or len(text) > 72 or not text[0].isalpha()
+            or text.endswith((".", ",")) or TRAILING.search(text)
+            or text.count("(") != text.count(")") or " – " in text
+            or re.search(r"(?i)\bmodule\s*\d+$|\bthere$|^https?://", text)):
+        return ""
+    if len(text) > 8 and any(w.isalpha() and w.isupper() and len(w) > 5 for w in text.split()):
+        text = " ".join(w.lower() if len(w) > 4 or w in {"AND", "FOR", "OF", "THE", "IN", "TO"}
+                        else w for w in text.split())
+    text = re.sub(r"(?<=\w)\((?=[A-Z])", " (", text)
+    return text[0].upper() + text[1:]
+
+
+def _topic(section):
+    title = _heading(section["title"])
+    if title:
+        return title
+    labels = Counter()
+    for point in section["points"]:
+        # Slide decks often have no document outline, only short lead-in labels.
+        prefix, sep, _ = point["context"].partition(":")
+        label = _heading(prefix)
+        if (sep and label and len(label.split()) <= 8 and not re.search(r"[•!?=,]", label)
+                and not re.fullmatch(r"(?i)example.*|problem|agenda|objectives|assignment|step.*", label)):
+            labels[label] += 1
+    if labels:
+        return labels.most_common(1)[0][0]
+    for point in section["points"]:
+        match = re.match(r"(.{4,48}?)\s+(?:is|are|has|have|can|consists|refers|provides)\b",
+                         _MARKER.sub("", point["text"]))
+        if match:
+            subject = _heading(re.sub(r"^(?:An?|The) ", "", match[1]))
+            if subject and not re.search(r"[,•=]", subject):
+                return subject[0].upper() + subject[1:]
+    return ""
+
+
+def _prose(sentence):
+    """Remove citation and slide syntax without stripping quantities from prose."""
+    sentence = _CITATION.sub("", " ".join(sentence.split())).replace("∗", "*")
+    for part in re.split(r"[•▪●]", sentence):
+        text = _MARKER.sub("", part).strip()
+        # A lead-in may qualify the entire sentence, so keep it unless it is slide furniture.
+        text = re.sub(r"^(?:Example|Definition|Conclusion|Decision Making)\s*:\s*(?:o )?(?=[A-Z])", "", text)
+        text = re.sub(r"\s+([.!])$", r"\1", text)
+        if re.search(r"\b[A-Z]{4,}(?: [A-Z]+){2,}:|[,;]\.$|\bCol\.$|:\s*\d+\.|…|\.{3}|:\s*:", text):
+            continue
+        if (not text or text[0].islower() or len(text.split()) < 3
+                or not text.endswith((".", "!", ".”", '."'))
+                or text.casefold().endswith(("..", "e.g.", "i.e.", "vs."))
+                or re.match(r"(?i)(?:example\s*:|for each of the following|briefly describe|repeat steps)", text)
+                or re.search(r"(?:https?://|www\.|refer (?:to )?page|see (?:figure|table|page)|"
+                             r"_{2,}|[⇒⇔∀∃￢∧∨]|=>|\b(?:steps?|rule)\s*[-#(]?\s*\d|\bR\d+\s*:)", text, re.I)
+                or text.count("(") != text.count(")") or text.count("[") != text.count("]")
+                or text.count("{") != text.count("}")):
+            continue
+        yield text
+
+
+def _book_sections(sections):
+    """Group repeated topics, keeping distinct passages in separate paragraphs."""
+    grouped = {}
+    previous = {}
+    seen = set()
+    for section in sections:
+        sid = section["sid"]
+        name = _topic(section) or previous.get(sid) or "Introduction"
+        lines = []
+        for point in section["points"]:
+            for text in _prose(point["text"]):
+                key = (name.casefold(), text.casefold())
+                if key not in seen:
+                    seen.add(key)
+                    lines.append(text)
+        if not lines:
+            continue
+        previous[sid] = name
+        chapter = grouped.setdefault(name.casefold(), dict(title=name, paragraphs=[]))
+        paragraph = ""
+        for text in lines:
+            if paragraph and len(paragraph) + len(text) > 620:
+                chapter["paragraphs"].append(paragraph)
+                paragraph = ""
+            paragraph = (paragraph + " " + text).strip()
+        chapter["paragraphs"].append(paragraph)
+    return list(grouped.values())
 
 
 @bp.get("/<job>")
@@ -323,12 +434,11 @@ def reader(pid, job):
         (job, pid)):
         section = sections.setdefault(row["chapter"], dict(
             chapter_no=row["chapter"], title=row["heading"], subtitle=row["title"],
-            sid=row["sid"], points=[], paragraphs=[]))
+            sid=row["sid"], points=[]))
         sentence = row["body"][row["start_offset"]:row["end_offset"]]
         section["points"].append(dict(text=sentence, page=row["page_no"], context=row["body"]))
-        section["paragraphs"].append(f"{sentence} (p. {row['page_no']})")
     chapters_list = list(sections.values())
-    title = sources[0]["title"] if len(sources) == 1 else g.project["name"]
+    title = sources[0]["title"] if len(sources) == 1 else g.library["name"]
     if "_" in title and title.islower():
         title = title.replace("_", " ").title()
     count = sum(len(ch["points"]) for ch in chapters_list)
@@ -338,18 +448,21 @@ def reader(pid, job):
     download = request.args.get("download")
     if download and not count:
         abort(409)
+    if download in {"pdf", "md"}:
+        chapters_list = _book_sections(chapters_list)
+        if not chapters_list:
+            abort(409, "No complete paragraphs found. Review the passages in the reader.")
     if download == "pdf":
-        from .pdf_export import render_curriculum_pdf
-        pdf = render_curriculum_pdf(dict(title=title, subtitle=f"{label} · Selected excerpts",
-                                          chapters=chapters_list, sources=sources, compact=True, digest=run["mode"]=="summary"))
+        from .pdf_export import render_study_pdf
+        pdf = render_study_pdf(title, chapters_list, summary=run["mode"] == "summary")
         return Response(pdf, mimetype="application/pdf",
                         headers={"Content-Disposition": "attachment; filename=study.pdf"})
     if download == "md":
         from .curriculum import markdown_text
-        lines = ["# " + markdown_text(title), label + " · Selected excerpts"]
+        lines = ["# " + markdown_text(title)]
         for ch in chapters_list:
-            lines += ["## " + markdown_text(ch["title"]), markdown_text(ch["subtitle"])]
-            lines.extend("> " + markdown_text(text) for text in ch["paragraphs"])
+            lines.append("## " + markdown_text(ch["title"]))
+            lines.extend(markdown_text(text) for text in ch["paragraphs"])
         return Response("\n\n".join(lines), mimetype="text/markdown",
                         headers={"Content-Disposition": "attachment; filename=study.md"})
     return render_template("reader.html", run=run, sources=sources, chapters=chapters_list,

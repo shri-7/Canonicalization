@@ -17,10 +17,8 @@
   .answer p {white-space:pre-line}
   .extract {background:#f1f7f1;border-color:#d3e5d1}
   .extract blockquote {margin:14px 0;line-height:1.7}
-  .extract .label {color:var(--green)}
+  .extract p {color:var(--text,inherit);line-height:1.7}
   .extract details {margin-top:12px;color:var(--muted);font-size:13px}
-  .brief-list {margin:10px 0 0;padding-left:18px;color:#27443b}
-  .brief-list li {margin:6px 0;line-height:1.6}
   .result:target {border-color:var(--green);scroll-margin:18px}
   .model-note {margin:-4px 0 20px}
   @media(max-width:490px) {
@@ -28,28 +26,20 @@
     .search-tools button {width:100%}
   }
 </style>
-<div class="row">
-  <h1>Search</h1>
-  {% if built %}
-    <a href="{{url_for('curriculum.show',pid=pid)}}">View curriculum →</a>
-  {% elif indexed %}
-    <form action="{{url_for('curriculum.show',pid=pid)}}" method="post"><button>Build curriculum →</button></form>
-  {% else %}
-    <a href="{{url_for('intake.library',pid=pid)}}">Add books →</a>
-  {% endif %}
-</div>
+<h1>Search</h1>
 {% if lesson %}
 <div class="notice row" style="margin-top:16px">
   <span>Searching lesson {{lesson.position}} · <strong>{{lesson.title}}</strong></span>
   <a href="{{url_for('search.find',pid=pid,q=q)}}">Search all sources</a>
 </div>
 {% else %}
-<p class="intro">Hybrid semantic + keyword retrieval across your books and optional web context.</p>
+<p class="intro">Find a passage in your books, notes or saved articles.</p>
 {% endif %}
+{% if remote_search %}<p>Search sends your query and text for indexing to the connected search service.</p>{% endif %}
 <form class="row bar search-bar" method="get" action="{{url_for('search.find',pid=pid)}}" role="search">
   {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
   {% if kind != 'all' %}<input type="hidden" name="kind" value="{{kind}}">{% endif %}
-  <input type="search" placeholder="Try retrieval practice" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
+  <input type="search" placeholder="Enter a question or keyword" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
   <button>Search</button>
 </form>
 {% if q %}
@@ -61,8 +51,8 @@
 {% endif %}
 {% if not lesson %}
 <details class="card search-tools" {% if error %}open{% endif %}>
-  <summary>Add Wikipedia context</summary>
-  <p>Only the title you enter below goes to English Wikipedia. The optional remote embedding service, if configured separately, receives text for indexing and search.</p>
+  <summary>Add a Wikipedia article</summary>
+  <p>Only the article title goes to English Wikipedia.</p>
   <form method="post" action="{{url_for('search.find',pid=pid)}}" id="wiki-import">
     <input type="hidden" name="q" value="{{q}}">
     <input type="hidden" name="import_wiki" value="1">
@@ -71,63 +61,44 @@
       <input type="text" id="article" name="article" value="{{article}}" maxlength="100" placeholder="e.g. Working memory" required>
       <button class="soft">Import excerpts</button>
     </div>
-    <small>Stores up to 12 introductory passages in this project. Adding a source clears the current outline. You can rebuild it in Curriculum.</small>
+    <small>Adding an article resets your lesson outline. You can rebuild it in Lessons.</small>
     {% if error %}<p role="alert">{{error}}</p>{% endif %}
   </form>
 </details>
 {% endif %}
 {% if hits %}
-{% if humanized %}
+{% if brief or evidence %}
 <article class="card extract">
-  <div class="row">
-    <div class="label">Scientific synthesis</div>
-    <small>Hybrid search ({{embed_model.split('/')[-1]}}) · {{elapsed}} ms</small>
-  </div>
-  <p style="margin:10px 0 0;line-height:1.78;color:#1e3a32">{{humanized}}</p>
+  {% if brief %}
+  <h2>Overview</h2>
+  {% for item in brief %}
+  {% set heading = hits[item.num - 1].heading %}
+  <p>{{item.text.removeprefix(heading ~ ' ')}} <a href="#passage-{{item.num}}" aria-label="Passage {{item.num}}">[{{item.num}}]</a></p>
+  {% endfor %}
+  {% endif %}
   {% if evidence %}
   {% set source = hits[evidence[0] - 1] %}
-  <div style="margin-top:14px;padding-top:12px;border-top:1px solid #d3e5d1">
-    <div class="label">Best matching excerpt</div>
-    <blockquote style="margin:8px 0">{{evidence[1]}}</blockquote>
-    <a href="#passage-{{evidence[0]}}">[{{evidence[0]}}] {{source.title}} · {% if source.kind == 'web' %}Wikipedia{% else %}p. {{source.page_no}}{% endif %} ↓</a>
-  </div>
+  <details {% if not brief %}open{% endif %}>
+    <summary>Best matching excerpt</summary>
+    <blockquote>{{evidence[1]}}</blockquote>
+    <a href="#passage-{{evidence[0]}}">{{source.title}} · {% if source.kind == 'web' %}Wikipedia{% else %}p. {{source.page_no}}{% endif %} ↓</a>
+  </details>
   {% endif %}
-  <details>
-    <summary>How did the model select this?</summary>
-    <p>3-way fusion combines SQLite FTS5 BM25 keywords, {{embed_model.split('/')[-1]}} dense embeddings, and character-trigram similarity.
-    A logistic sentence ranker trained on {{pairs}} example pairs then extracts the strongest supporting span.</p>
-    <p>This synthesis comes directly from your indexed sources. Open its citations to inspect the exact pages.</p>
-  </details>
-</article>
-{% elif evidence %}
-{% set source = hits[evidence[0] - 1] %}
-<article class="card extract">
-  <div class="row">
-    <div class="label">Best matching excerpt</div>
-    <small>Hybrid search ({{embed_model.split('/')[-1]}}) · {{elapsed}} ms</small>
-  </div>
-  <blockquote>{{evidence[1]}}</blockquote>
-  <a href="#passage-{{evidence[0]}}">[{{evidence[0]}}] {{source.title}} · {% if source.kind == 'web' %}Wikipedia{% else %}p. {{source.page_no}}{% endif %} ↓</a>
-  <details>
-    <summary>How did the model select this?</summary>
-    <p>3-way fusion combines SQLite FTS5 BM25 keywords, {{embed_model.split('/')[-1]}} dense embeddings, and character-trigram similarity.
-    A logistic sentence ranker trained on {{pairs}} example pairs then extracts the strongest supporting span.</p>
-    <p>This excerpt comes directly from a source. Open its citation to check whether it answers your question.</p>
-  </details>
 </article>
 {% endif %}
 <div class="row subtitle">
-  <h2>Top passages <span class="count">{{hits|length}}</span></h2>
+  <h2>Passages <span class="count">{{hits|length}}</span></h2>
   <form method="post" action="{{url_for('search.find',pid=pid)}}" id="ask">
     {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
     <input type="hidden" name="q" value="{{q}}">
+    <input type="hidden" name="kind" value="{{kind}}">
     <input type="hidden" name="generate" value="1">
-    <button class="soft">Ask model</button>
+    <button class="soft">Get an answer</button>
   </form>
 </div>
 {% if answer %}
 <article class="card answer">
-  <div class="row"><h3>Model answer · {{model_seconds}} s</h3>{% if provider %}<span class="count">{{provider}}</span>{% endif %}</div>
+  <h3>Answer</h3>
   <p>{{answer}}</p>
   {% if warning %}<p role="alert"><strong>{{warning}}</strong></p>{% endif %}
   {% for n in references %}
@@ -136,21 +107,21 @@
   {% endfor %}
 </article>
 {% else %}
-<small class="model-note">This sends your question and up to four excerpts to the configured model. An optional remote provider takes priority over local models.</small>
+<small class="model-note">“Get an answer” shares your question and up to four passages with {% if remote_answer %}the connected online service{% else %}a model on this device{% endif %}.</small>
 {% endif %}
 {% for h in hits %}
 <article class="card result {% if h.kind=='web' %}web{% endif %}" id="passage-{{loop.index}}">
   <div class="row">
     {% if h.kind=='web' %}
     <span class="source">[{{loop.index}}] Wikipedia contributors</span>
-    <span class="row" style="gap:6px">{% if h.relevance %}<span class="count">{{h.relevance}}% match</span>{% endif %}<span class="count">Web supplement</span></span>
+    <span class="count">Web supplement</span>
     {% else %}
     <span class="source">[{{loop.index}}] {{h.title}}</span>
-    <span class="row" style="gap:6px">{% if h.relevance %}<span class="count">{{h.relevance}}% match</span>{% endif %}<span class="count">p. {{h.page_no}}</span></span>
+    <span class="count">p. {{h.page_no}}</span>
     {% endif %}
   </div>
-  <h3>{{h.heading}}</h3>
-  <p>{{h.body}}</p>
+  {% if h.heading and h.heading != h.title and h.heading != "Page " ~ h.page_no %}<h3>{{h.heading}}</h3>{% endif %}
+  <p>{{h.body.removeprefix(h.heading ~ ' ') or h.body}}</p>
   {% if h.kind=='web' %}
   <small>Excerpt from <a href="{{h.uri}}" target="_blank" rel="noopener noreferrer">{{h.uri}} ↗</a></small>
   {% endif %}
@@ -161,8 +132,6 @@
 {% endfor %}
 {% elif q %}
 <div class="card empty">No matching passages. Try a shorter phrase or <a href="{{url_for('intake.library',pid=pid)}}">check the library</a>.</div>
-{% else %}
-<div class="card empty">Search your <a href="{{url_for('intake.library',pid=pid)}}">library</a> to see page citations and any matching web excerpts.</div>
 {% endif %}
 <script>
   for (const form of document.querySelectorAll('#wiki-import, #ask')) {

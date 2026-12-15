@@ -1368,3 +1368,56 @@ def render_curriculum_pdf(book_plan: dict[str, Any]) -> bytes:
 
     doc.multiBuild(story)
     return buf.getvalue()
+
+
+class _StudyDocument(_CurriculumDocTemplate):
+    """Unnumbered reading copy with topic links instead of page references."""
+
+    def _draw_cover_chrome(self, canvas, _doc):
+        canvas.setFillColor(_COL_FOREST)
+        canvas.rect(0, 0, _PAGE_W, _PAGE_H, fill=1, stroke=0)
+        canvas.setStrokeColor(colors.HexColor("#527d71"))
+        canvas.line(_MARGIN_X, _PAGE_H - 40, _PAGE_W - _MARGIN_X, _PAGE_H - 40)
+        for r in (28, 55, 82, 109):
+            canvas.circle(_PAGE_W / 2, 164, r, fill=0, stroke=1)
+        canvas.setFillColor(colors.HexColor("#edbd80"))
+        for x, y in ((0, 0), (28, 0), (33, 44), (0, 82), (-109, 0)):
+            canvas.circle(_PAGE_W / 2 + x, 164 + y, 4, fill=1, stroke=0)
+
+    def _draw_body_chrome(self, canvas, _doc):
+        canvas.setStrokeColor(_COL_RULE)
+        canvas.line(_MARGIN_X, _PAGE_H - 34, _PAGE_W - _MARGIN_X, _PAGE_H - 34)
+
+
+def render_study_pdf(title, chapters, *, summary=False):
+    """Render the same clean headings and paragraphs used by the Markdown download."""
+    buf = io.BytesIO()
+    fonts = _get_fonts()
+    doc = _StudyDocument(buf, book_title=title, title=title, author="",
+                         leftMargin=_MARGIN_X, rightMargin=_MARGIN_X,
+                         topMargin=_MARGIN_TOP, bottomMargin=_MARGIN_BOTTOM)
+    body = ParagraphStyle("reading", fontName=fonts["serif"], fontSize=12, leading=17.5,
+                          spaceAfter=9, textColor=_COL_INK, allowWidows=0, allowOrphans=0)
+    heading = ParagraphStyle("topic", fontName=fonts["serif"], fontSize=19, leading=23,
+                             spaceBefore=12, spaceAfter=7, textColor=_COL_FOREST, keepWithNext=True)
+    front = ParagraphStyle("title", parent=heading, fontSize=26, leading=32, spaceAfter=19)
+    entry = ParagraphStyle("link", parent=body, textColor=_COL_FOREST_MID, spaceAfter=5)
+    story = []
+    if summary or len(chapters) < 3:
+        doc.pageTemplates = doc.pageTemplates[1:]
+        story.append(Paragraph(_esc(title), front))
+    else:
+        cover = ParagraphStyle("cover", parent=front, fontSize=31, leading=37,
+                               textColor=_COL_CREAM_BG, keepWithNext=False)
+        story.extend([NextPageTemplate("Body"), Spacer(1, 32),
+                      Paragraph(_esc(title), cover), PageBreak(), Paragraph("Contents", front)])
+        for i, chapter in enumerate(chapters):
+            text = _esc(chapter["title"])
+            story.append(Paragraph(f'<link href="#topic{i}">{text}</link>', entry))
+        story.append(PageBreak())
+    for i, chapter in enumerate(chapters):
+        name = chapter["title"]
+        story.append(_toc_heading(_esc(name), heading, 0, f"topic{i}", outline_title=name))
+        story.extend(Paragraph(_esc(p), body) for p in chapter["paragraphs"])
+    doc.build(story)
+    return buf.getvalue()
