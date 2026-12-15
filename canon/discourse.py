@@ -7,6 +7,8 @@ from nltk.corpus import wordnet as wn
 
 _NLP = None
 _LEMMA_INFLECT = None
+_FRAME_CACHE = {}
+_FRAME_CACHE_MAX = 16384
 
 STATE_LEMMAS = {"be", "exist", "remain", "seem", "appear", "mean", "represent", "consist", "contain", "define"}
 EMPIRICAL_LEMMAS = {"show", "find", "demonstrate", "reveal", "observe", "measure", "test", "report", "indicate", "confirm"}
@@ -76,29 +78,10 @@ def _fast_regex_frames(text):
     }]
 
 
-@lru_cache(maxsize=4096)
-def analyze_frames(text):
-    """Parse sentence(s) into structured grammatical & semantic action frames.
-
-    Example contrast:
-      - 'The ball is there.' -> agent='ball', action='be', patient='', mods=('there',), type='existential_state'
-      - 'The man kicked the ball.' -> agent='man', action='kick', patient='ball', type='transitive_action'
-    """
-    clean = " ".join((text or "").split())
-    if not clean:
-        return ()
-    if os.environ.get("CANON_DISABLE_SPACY") == "1":
-        return tuple(_fast_regex_frames(clean))
-
-    nlp = _load_nlp()
-    if nlp is None:
-        return tuple(_fast_regex_frames(clean))
-
-    doc = nlp(clean[:1500])
+def _frames_from_doc(doc, clean):
     frames = []
     for sent in doc.sents:
         root = sent.root
-        # Collect clausal verbs/auxiliaries (root plus conjoined predicates).
         predicates = [root] + [c for c in root.children if c.dep_ == "conj" and c.pos_ in {"VERB", "AUX"}]
         for pred in predicates:
             children = list(pred.children)
@@ -108,7 +91,6 @@ def analyze_frames(text):
             passive = any(c.dep_ in {"nsubjpass", "auxpass"} for c in children)
             obj = next((c for c in children if c.dep_ in {"dobj", "obj", "attr", "oprd", "acomp"}), None)
             if obj is None:
-                # Check prepositional objects like "relies on retrieval" or "kicked across field".
                 for prep in children:
                     if prep.dep_ in {"prep", "agent"}:
                         pobj = next((gc for gc in prep.children if gc.dep_ == "pobj"), None)
@@ -136,7 +118,6 @@ def analyze_frames(text):
             patient_phrase, patient_lemma = _phrase_head_and_text(obj) if obj is not None else ("", "")
 
             if passive and agent_lemma and not patient_lemma:
-                # Passive surface subject acts semantically as patient when no explicit by-agent exists.
                 by_agent = next(
                     (next((gc for gc in c.children if gc.dep_ == "pobj"), None)
                      for c in children if c.dep_ == "agent"),
@@ -149,7 +130,6 @@ def analyze_frames(text):
                 else:
                     agent_phrase, agent_lemma = "", ""
 
-            # Classify predicate context role cleanly.
             has_cond = any(c.dep_ in {"advcl", "mark"} and c.lemma_.casefold() in {"if", "when", "while", "although", "whereas", "unless"} for c in sent)
             if QUANT_RE.search(sent.text) or action in EMPIRICAL_LEMMAS:
                 ptype = "empirical_evidence"
@@ -176,6 +156,61 @@ def analyze_frames(text):
                 "has_clause_root": has_clause_root,
             })
     return tuple(frames or _fast_regex_frames(clean))
+
+
+def _cache_frames(key, val):
+    if len(_FRAME_CACHE) >= _FRAME_CACHE_MAX:
+        _FRAME_CACHE.clear()
+    _FRAME_CACHE[key] = val
+
+
+def prewarm_frames(texts):
+    """Batch-parse unique sentences using spaCy nlp.pipe for faster CPU throughput."""
+    if os.environ.get("CANON_DISABLE_SPACY") == "1":
+        return
+    nlp = _load_nlp()
+    if nlp is None:
+        return
+    todo = []
+    seen = set()
+    for raw in texts:
+        clean = " ".join((raw or "").split())
+        if clean and clean not in _FRAME_CACHE and clean not in seen:
+            seen.add(clean)
+            todo.append(clean)
+    if not todo:
+        return
+    for clean, doc in zip(todo, nlp.pipe([t[:1500] for t in todo], batch_size=64)):
+        _cache_frames(clean, _frames_from_doc(doc, clean))
+
+
+def analyze_frames(text):
+    """Parse sentence(s) into structured grammatical & semantic action frames.
+
+    Example contrast:
+      - 'The ball is there.' -> agent='ball', action='be', patient='', mods=('there',), type='existential_state'
+      - 'The man kicked the ball.' -> agent='man', action='kick', patient='ball', type='transitive_action'
+    """
+    clean = " ".join((text or "").split())
+    if not clean:
+        return ()
+    cached = _FRAME_CACHE.get(clean)
+    if cached is not None:
+        return cached
+    if os.environ.get("CANON_DISABLE_SPACY") == "1":
+        res = tuple(_fast_regex_frames(clean))
+        _cache_frames(clean, res)
+        return res
+
+    nlp = _load_nlp()
+    if nlp is None:
+        res = tuple(_fast_regex_frames(clean))
+        _cache_frames(clean, res)
+        return res
+
+    res = _frames_from_doc(nlp(clean[:1500]), clean)
+    _cache_frames(clean, res)
+    return res
 
 
 @lru_cache(maxsize=2048)

@@ -7,7 +7,7 @@ from flask import Flask, abort, flash, g, jsonify, redirect, render_template, re
 
 from . import curriculum, intake, search
 from .db import Passage, add_source, close, db, initialize, project_stats
-from .embeddings import active_model_name, ensure_project_vectors
+from .embeddings import active_model_name, compute_backend_label, ensure_project_vectors
 from .summarizer import ensure_project_summaries
 
 
@@ -92,6 +92,7 @@ def create_app(config=None):
     def api_stats(pid):
         stats = project_stats(db(), pid)
         stats["embed_model"] = active_model_name()
+        stats["compute_backend"] = compute_backend_label()
         return jsonify(stats)
 
     @app.get("/api/projects/<int:pid>/search")

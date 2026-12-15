@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from io import BytesIO
 from unittest.mock import MagicMock, patch
@@ -10,8 +11,8 @@ from canon.author import author_chapter
 from canon.book_compiler import compile_book_plan
 from canon.curriculum import build, outline
 from canon.db import Passage, add_source, db, project_stats
-from canon.discourse import actions_compatible, analyze_frames, frame_alignment, weave_human_paragraph
-from canon.embeddings import MODEL_HASH, embed_texts, ensure_project_vectors, semantic_search
+from canon.discourse import actions_compatible, analyze_frames, frame_alignment, prewarm_frames, weave_human_paragraph
+from canon.embeddings import MODEL_HASH, _remote_embed, compute_backend_label, embed_texts, ensure_project_vectors, semantic_search
 from canon.generation import generate_with_provider
 from canon.intake import _split_chunks, chunk_pages
 from canon.search import retrieve, synthesize_brief
@@ -519,3 +520,48 @@ class ScaleAndSemanticTests(Workspace):
             self.assertNotIn("WHY LEARN?", p.heading)
             self.assertNotIn("WHY LEARN?", p.body)
             self.assertIsNone(re.search(r"(?:^|\s)[WQS](?:\s|$)", p.body))
+
+    def test_remote_kaggle_gpu_embed_llm_and_prewarm(self):
+        vec = [1.0] + [0.0] * 383
+        mock_resp = MagicMock()
+        mock_resp.status = 200
+        mock_resp.read.return_value = json.dumps({"embeddings": [vec, vec], "dims": 384}).encode()
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_resp
+        mock_ctx.__exit__.return_value = False
+
+        with patch("canon.embeddings.urllib.request.urlopen", return_value=mock_ctx) as urlopen_mock:
+            mat = _remote_embed(["First sentence.", "Second sentence."], "https://demo.ngrok-free.dev/embed", "sentence-transformers/all-MiniLM-L6-v2", token="secret-tok")
+            self.assertIsNotNone(mat)
+            self.assertEqual(mat.shape, (2, 384))
+            req_obj = urlopen_mock.call_args[0][0]
+            self.assertEqual(req_obj.headers.get("Authorization"), "Bearer secret-tok")
+            self.assertEqual(req_obj.headers.get("Ngrok-skip-browser-warning"), "1")
+
+        # Graceful fallback when Kaggle worker is unreachable
+        with patch("canon.embeddings.urllib.request.urlopen", side_effect=OSError("offline")):
+            self.assertIsNone(_remote_embed(["test"], "https://offline.ngrok-free.dev/embed", "sentence-transformers/all-MiniLM-L6-v2"))
+
+        # Remote GPU LLM integration via CANON_LLM_URL
+        llm_resp = MagicMock()
+        llm_resp.status = 200
+        llm_resp.read.return_value = json.dumps({"choices": [{"message": {"content": "Retrieval builds durable recall [1]."}}]}).encode()
+        llm_ctx = MagicMock()
+        llm_ctx.__enter__.return_value = llm_resp
+        llm_ctx.__exit__.return_value = False
+        with patch.dict(os.environ, {"CANON_LLM_URL": "https://demo.ngrok-free.dev/v1/chat/completions", "CANON_LLM_MODEL": "Qwen2.5-3B", "CANON_GPU_TOKEN": "tok"}):
+            with patch("canon.generation.urllib.request.urlopen", return_value=llm_ctx):
+                ans, provider = generate_with_provider(
+                    "What does retrieval do?",
+                    [{"title": "Book", "kind": "book", "page_no": 1, "body": "Retrieval builds durable recall."}],
+                )
+        self.assertEqual(ans, "Retrieval builds durable recall [1].")
+        self.assertEqual(provider, "Remote GPU (Qwen2.5-3B)")
+
+        # prewarm_frames & compute_backend API field
+        prewarm_frames(["Spaced retrieval strengthens memory.", "The man kicked the ball."])
+        self.assertEqual(analyze_frames("The man kicked the ball.")[0]["action"], "kick")
+        stats = self.client.get("/api/projects/1/stats").get_json()
+        self.assertEqual(stats["compute_backend"], "Local Hash Proxy")
+        with patch.dict(os.environ, {"CANON_EMBEDDER": "hash"}):
+            self.assertEqual(compute_backend_label(), "Local Hash Proxy")

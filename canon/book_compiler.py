@@ -22,7 +22,7 @@ from .curriculum import (
     consistent,
     outline,
 )
-from .discourse import analyze_frames, frame_alignment, polish_grammar
+from .discourse import analyze_frames, frame_alignment, polish_grammar, prewarm_frames
 from .embeddings import (
     MODEL_HASH,
     active_model_name,
@@ -825,6 +825,7 @@ def _build_glossary(book_summaries, chapters, substantive_rows):
             continue
         matches.sort(key=lambda x: x[0], reverse=True)
         # Run analyze_frames only on top 5 candidates for speed, boosting existential_state definitions.
+        prewarm_frames([s for _, s, _ in matches[:5]])
         best_item = matches[0]
         best_final = -1e9
         for base_sc, s, row in matches[:5]:

@@ -1,7 +1,10 @@
 """Local neural + fast-hash semantic embeddings backed by SQLite BLOBs and NumPy."""
+import json
 import os
 import re
 import sys
+import urllib.error
+import urllib.request
 from functools import lru_cache
 from hashlib import blake2b
 from threading import Lock
@@ -32,6 +35,51 @@ def _requested_backend():
     return "auto"
 
 
+def remote_embed_url():
+    """Return normalized remote /embed URL when CANON_EMBED_URL is set (and not in TESTING hash mode)."""
+    if has_app_context() and current_app.config.get("TESTING"):
+        return ""
+    if os.environ.get("CANON_EMBEDDER", "").strip().lower() in {"hash", "fast"}:
+        return ""
+    raw = os.environ.get("CANON_EMBED_URL", "").strip()
+    if not raw:
+        return ""
+    base = raw.rstrip("/")
+    return base if base.endswith("/embed") else base + "/embed"
+
+
+def _remote_embed(texts, url, model_name, token="", batch_size=256, timeout=30):
+    """Send batched texts to a remote GPU /embed endpoint, returning float32 (N, DIMS) or None."""
+    if not texts or not url:
+        return None
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "ngrok-skip-browser-warning": "1",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    chunks = []
+    try:
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start:start + batch_size]
+            body = json.dumps({"texts": batch, "model": model_name}).encode("utf-8")
+            req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return None
+                data = json.loads(resp.read(32 * 1024 * 1024).decode("utf-8"))
+            arr = np.asarray(data.get("embeddings") or [], dtype=np.float32)
+            if arr.shape != (len(batch), DIMS):
+                return None
+            norms = np.linalg.norm(arr, axis=1, keepdims=True)
+            arr = np.divide(arr, np.where(norms > 0, norms, 1.0), out=arr)
+            chunks.append(arr)
+        return np.vstack(chunks) if chunks else np.zeros((0, DIMS), dtype=np.float32)
+    except (OSError, urllib.error.URLError, urllib.error.HTTPError, ValueError, TypeError, KeyError):
+        return None
+
+
 def _load_minilm():
     global _MINILM, _MINILM_FAILED
     if _MINILM is not None:
@@ -54,8 +102,10 @@ def _load_minilm():
             allow_dl = os.environ.get("CANON_ALLOW_HF_DOWNLOAD") == "1"
             tok = AutoTokenizer.from_pretrained(MODEL_MINILM, local_files_only=not allow_dl)
             mod = AutoModel.from_pretrained(MODEL_MINILM, local_files_only=not allow_dl)
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            mod.to(device)
             mod.eval()
-            _MINILM = (torch, tok, mod)
+            _MINILM = (torch, tok, mod, device)
             return _MINILM
         except Exception:
             _MINILM_FAILED = True
@@ -66,9 +116,24 @@ def active_model_name():
     backend = _requested_backend()
     if backend == "hash":
         return MODEL_HASH
+    if remote_embed_url():
+        return MODEL_MINILM
     if _load_minilm() is not None:
         return MODEL_MINILM
     return MODEL_HASH
+
+
+def compute_backend_label():
+    """Human-readable label describing active embedding execution device."""
+    model = active_model_name()
+    if model == MODEL_HASH:
+        return "Local Hash Proxy"
+    if remote_embed_url():
+        return "Kaggle Remote GPU"
+    bundle = _load_minilm()
+    if bundle is not None and len(bundle) >= 4 and bundle[3] == "cuda":
+        return "Local CUDA GPU"
+    return "Local CPU (MiniLM)"
 
 
 def _hash_embed(texts):
@@ -103,13 +168,21 @@ def embed_texts(texts, model_name=None):
         return np.zeros((0, DIMS), dtype=np.float32)
     target = model_name or active_model_name()
     if target == MODEL_MINILM:
+        r_url = remote_embed_url()
+        if r_url:
+            token = os.environ.get("CANON_GPU_TOKEN", "").strip()
+            r_mat = _remote_embed(texts, r_url, target, token=token)
+            if r_mat is not None:
+                return r_mat
         bundle = _load_minilm()
         if bundle is not None:
-            torch, tok, mod = bundle
+            torch, tok, mod = bundle[0], bundle[1], bundle[2]
+            device = bundle[3] if len(bundle) >= 4 else "cpu"
+            batch_size = 128 if device == "cuda" else 32
             chunks = []
             with torch.no_grad():
-                for start in range(0, len(texts), 32):
-                    batch = texts[start:start + 32]
+                for start in range(0, len(texts), batch_size):
+                    batch = texts[start:start + batch_size]
                     enc = tok(
                         batch,
                         padding=True,
@@ -117,6 +190,8 @@ def embed_texts(texts, model_name=None):
                         max_length=256,
                         return_tensors="pt",
                     )
+                    if device != "cpu":
+                        enc = {k: v.to(device) for k, v in enc.items()}
                     out = mod(**enc).last_hidden_state
                     mask = enc["attention_mask"].unsqueeze(-1).float()
                     pooled = (out * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)

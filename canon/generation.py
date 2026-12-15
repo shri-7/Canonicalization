@@ -1,7 +1,9 @@
-"""Optional local LLM integration (llama.cpp on :8080 or Ollama on :11434) + extractive fallback."""
+"""Optional remote Kaggle GPU / local LLM integration (CANON_LLM_URL, llama.cpp :8080, Ollama :11434) + extractive fallback."""
 import http.client
 import json
 import os
+import urllib.error
+import urllib.request
 
 
 def _call_openai_compat(host, port, model, messages, timeout=90):
@@ -49,8 +51,40 @@ def _pick_ollama_model():
         server.close()
 
 
+def _call_remote_openai_compat(base_url, model, messages, api_key="", timeout=45):
+    """Call an OpenAI-compatible remote HTTPS/HTTP endpoint (e.g. Kaggle ngrok GPU worker)."""
+    url = base_url.rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url = url if url.endswith("/v1") else url + "/v1"
+        url += "/chat/completions"
+    payload = {
+        "messages": messages,
+        "temperature": 0.1,
+        "max_tokens": 360,
+    }
+    if model:
+        payload["model"] = model
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "ngrok-skip-browser-warning": "1",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as result:
+            if result.status == 200:
+                answer = json.loads(result.read(65536))["choices"][0]["message"]["content"]
+                if isinstance(answer, str) and answer.strip():
+                    return answer.strip()
+    except (OSError, urllib.error.URLError, urllib.error.HTTPError, ValueError, IndexError, KeyError, TypeError):
+        pass
+    return None
+
+
 def generate_with_provider(query, hits):
-    """Try llama-server (:8080), then Ollama (:11434), returning (answer, provider_label)."""
+    """Try remote GPU (CANON_LLM_URL), llama-server (:8080), then Ollama (:11434), returning (answer, provider_label)."""
     context = "\n".join(f"[{i}] {row['body'][:850]}" for i, row in enumerate(hits[:4], 1))
     messages = [
         {
@@ -65,6 +99,14 @@ def generate_with_provider(query, hits):
         },
         {"role": "user", "content": f"Question: {query}\nExcerpts:\n{context}"},
     ]
+
+    remote_url = os.environ.get("CANON_LLM_URL", "").strip()
+    if remote_url:
+        remote_model = os.environ.get("CANON_LLM_MODEL", "").strip() or None
+        gpu_token = os.environ.get("CANON_GPU_TOKEN", "").strip()
+        ans = _call_remote_openai_compat(remote_url, remote_model, messages, api_key=gpu_token, timeout=45)
+        if ans:
+            return ans, f"Remote GPU ({remote_model or 'Kaggle'})"
 
     ans = _call_openai_compat("127.0.0.1", 8080, None, messages, timeout=90)
     if ans:
