@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Library{% endblock %}
+{% block content %}
+<div class="row"><h1>Library</h1>
+<form method="post" action="/sample"><button class="soft">Try sample project</button></form></div>
+<p class="intro">Collect books on one subject, then compare passages and build a curriculum.</p>
+<form id="upload" method="post" enctype="multipart/form-data">
+<div class="drop">
+<svg width="120" height="82" viewBox="0 0 120 82" fill="none" aria-hidden="true">
+<circle cx="60" cy="39" r="37" fill="#dcebd2"/>
+<g stroke="#164f43" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
+<path d="M13 29q22-8 47 6 24-14 47-6v40q-24-6-47 6-23-12-47-6z" fill="#2c8167"/>
+<path d="M19 24q22-4 41 9 20-13 41-9v40q-19-4-41 8-22-12-41-8z" fill="#fffdf4"/>
+<path d="M60 33v39M28 34q9 0 21 5M28 42q9 0 21 5M28 50q9 0 15 3M70 39l9-3M70 47q11-5 22-5M70 55q10-5 22-5"/>
+<path d="M83 25v14l5-5 5 3V23z" fill="#f3b751"/>
+<path d="M60 19V5m-6 6 6-6 6 6M35 8v10m-5-5h10M108 14v8m-4-4h8"/>
+</g></svg>
+<h2 id="drop-title">Drop PDFs here</h2>
+<p>Select one or more text PDFs, up to 100 MB per upload.</p>
+<input id="books" type="file" name="books" accept=".pdf,application/pdf" multiple required hidden>
+<button id="pick" type="button">Choose PDFs</button>
+</div>
+</form>
+<div class="row subtitle"><h2>Sources <span class="count">{{sources|length}}</span></h2>
+{% if sources %}<a href="{{url_for('curriculum.show',pid=pid)}}">View curriculum →</a>{% endif %}</div>
+{% if sources %}
+<div class="card tablebox"><table>
+<thead><tr><th>Title</th><th>Pages with text</th><th>Passages</th></tr></thead>
+<tbody>{% for s in sources %}<tr><td><strong>{{s.title}}</strong><small>{{s.kind|capitalize}}</small></td><td>{{s.readable}} / {{s.page_count}}</td><td>{{s.chunks}}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}
+<div class="card empty">Your sources will appear here after indexing.</div>
+{% endif %}
+<script>
+const input=document.querySelector('#books'), box=document.querySelector('.drop'), pick=document.querySelector('#pick');
+pick.onclick=()=>input.click();
+function upload(){
+  if (!input.files.length) return;
+  pick.disabled=true;
+  pick.textContent="Indexing…";
+  document.querySelector('#drop-title').textContent="Reading "+input.files.length+" file(s)";
+  document.querySelector('#upload').requestSubmit();
+}
+input.onchange=upload;
+box.ondragover=e=>{e.preventDefault();box.classList.add('hover')};
+box.ondragleave=()=>box.classList.remove('hover');
+box.ondrop=e=>{e.preventDefault();input.files=e.dataTransfer.files;upload()};
+</script>
+{% endblock %}

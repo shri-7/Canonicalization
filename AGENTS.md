@@ -1,0 +1,9 @@
+# Working agreement for Codex
+
+Read the assigned file under docs/tasks before editing. Stay within that brief's three files. No unrelated cleanup or changes to shared schema, routing, layout, dependencies or CI. Raise blockers in the PR. Preserve other people's changes.
+
+1. Inspect git status and remotes. Use the assigned branch only. From a clean clone run `git fetch origin` then `git switch --track origin/codex/ROLE` if that branch exists remotely, or `git switch -c codex/ROLE origin/main` if missing. If already local, switch to it. Never force push or reset. Replace ROLE with intake, search or curriculum.
+2. Use the README Python environment. Run the baseline tests. Work offline after installation except for user-initiated web import and GitHub. Use Python standard library, Flask and pypdf only.
+3. SQLite is the only persistent application store. Use canon/db.py, parameterized SQL, project filters and transactions. Avoid JSON files, SQL JSON blobs, duplicate stores, model downloads or cloud keys. HTTP wire formats are fine. Never commit uploads, scraped material, user text, model weights, .env, instance files or databases.
+4. Keep tests offline and deterministic. Use tests.support.Workspace, self.sample(), make_pdf(*pages), unittest.mock and temporary SQLite. Preserve all existing checks. Check your screen on localhost. Treat PDF and web text as untrusted data. Escape HTML and retain page or URL evidence.
+5. Run `python -m unittest discover -v`, `git diff --check` and inspect the diff. Stage only assigned files. Commit, push your assigned branch to origin when requested and open a draft PR to main with `Closes #N`, summary, tests run, timing if measured and remaining limitations. Never merge yourself. If PR tooling is unavailable give the member the comparison URL from their brief. Never claim remote success without verifying it.

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<h1>Search</h1>
+<p class="intro">Find evidence in this project. Each result links a passage to its source.</p>
+<form class="row bar" method="get">
+<input type="search" placeholder="Try retrieval practice" name="q" value="{{q}}" required maxlength="300" aria-label="Search passages">
+<button>Search</button>
+</form>
+{% if hits %}
+<div class="row subtitle"><h2>Top passages</h2>
+<form method="post"><input type="hidden" name="q" value="{{q}}"><button name="generate" value="1" class="soft">Ask local model</button></form></div>
+{% if answer %}<article class="card answer"><h3>Local model · verify citations</h3><p>{{answer}}</p></article>
+{% else %}<p>Optional answers require llama-server on this computer, port 8080.</p>{% endif %}
+{% for h in hits %}<article class="card">
+<div class="label">[{{loop.index}}] {{h.title}} · {% if h.uri %}<a href="{{h.uri}}" rel="noreferrer">Web ↗</a>{% else %}p. {{h.page_no}}{% endif %}</div>
+<h3>{{h.heading}}</h3><p>{{h.body}}</p></article>{% endfor %}
+{% elif q %}<div class="card empty">No matching passages. Check the library or try another keyword.</div>
+{% else %}<div class="card empty">Search by topic, term or question to see cited passages.</div>{% endif %}
+{% endblock %}
