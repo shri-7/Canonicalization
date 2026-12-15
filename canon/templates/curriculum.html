@@ -1,15 +1,40 @@
 {% extends "base.html" %}
 {% block title %}Curriculum{% endblock %}
 {% block content %}
-<div class="row"><h1>Curriculum</h1>
-<form method="post"><button>{{'Rebuild' if lessons else 'Build'}} outline</button></form></div>
-<p class="intro">Group matching headings in source order. Open a lesson to check the evidence.</p>
+<div class="row">
+  <h1>Curriculum</h1>
+  <form method="post"><button>{{ 'Rebuild' if lessons else 'Build' }} outline</button></form>
+</div>
+<p class="intro">Open a lesson to see its study point and supporting sources.</p>
 {% if lessons %}
-<div class="row subtitle"><h2>{{lessons|length}} lessons</h2><a href="{{url_for('curriculum.export',pid=pid)}}">Download Markdown ↓</a></div>
-{% for lesson in lessons %}
-<details class="card"><summary>{{loop.index}}. {{lesson.title}} <span class="count">{{lesson.refs|length}}</span></summary>
-{% for ref in lesson.refs %}<article><div class="label">{{ref.title}} · {% if ref.uri %}<a href="{{ref.uri}}" rel="noreferrer">Web ↗</a>{% else %}p. {{ref.page_no}}{% endif %}</div><p>{{ref.body}}</p></article>{% endfor %}
-</details>
-{% endfor %}
-{% else %}<div class="card empty">Add sources in the library and build your first outline.</div>{% endif %}
+  <div class="row subtitle">
+    <h2>{{ lessons|length }} {{ 'lesson' if lessons|length == 1 else 'lessons' }}</h2>
+    <a href="{{ url_for('curriculum.export', pid=pid) }}">Download Markdown ↓</a>
+  </div>
+  {% for lesson in lessons %}
+    <details class="card">
+      <summary>
+        {{ loop.index }}. {{ lesson.title }}
+        <span class="count">{{ lesson.refs|length }} {{ 'passage' if lesson.refs|length == 1 else 'passages' }}</span>
+      </summary>
+      <p><strong>Study point</strong> {{ lesson.study_point }}</p>
+      {% for ref in lesson.refs %}
+        <article>
+          <div class="label">
+            {{ ref.title }} ·
+            {% if ref.kind == 'web' %}
+              Web source
+              {% if ref.web_url %} · <a href="{{ ref.web_url }}" rel="noreferrer">{{ ref.web_url }}</a>{% endif %}
+            {% else %}
+              p. {{ ref.page_no }}
+            {% endif %}
+          </div>
+          <p>{{ ref.body }}</p>
+        </article>
+      {% endfor %}
+    </details>
+  {% endfor %}
+{% else %}
+  <div class="card empty">Add sources in the library and build your first outline.</div>
+{% endif %}
 {% endblock %}
