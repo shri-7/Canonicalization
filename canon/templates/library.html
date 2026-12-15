@@ -26,7 +26,11 @@
 {% if sources %}
 <div class="card tablebox"><table>
 <thead><tr><th>Title</th><th>Pages with text</th><th>Passages</th></tr></thead>
-<tbody>{% for s in sources %}<tr><td><strong>{{s.title}}</strong><small>{{s.kind|capitalize}}</small></td><td>{{s.readable}} / {{s.page_count}}</td><td>{{s.chunks}}</td></tr>{% endfor %}</tbody>
+<tbody>{% for s in sources %}<tr><td><strong>{{s.title}}</strong><small>{{s.kind|capitalize}}</small></td>
+<td>{{s.readable}} / {{s.page_count}}
+{% if s.kind == 'book' and s.readable < s.page_count %}
+<small>{{s.page_count - s.readable}} skipped (no selectable text)</small>
+{% endif %}</td><td>{{s.chunks}}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% else %}
 <div class="card empty">Your sources will appear here after indexing.</div>

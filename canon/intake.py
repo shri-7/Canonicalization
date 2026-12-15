@@ -1,4 +1,6 @@
 """Member 1: text PDFs to page-bounded passages."""
+import re
+from collections import Counter
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -11,13 +13,37 @@ from .db import Passage, add_source, db, list_sources
 bp = Blueprint("intake", __name__)
 
 
+def _edge_key(line):
+    if len(line) > 85 or line.endswith((".", "!", "?")):
+        return None
+    if re.match(r"(chapter|section|part|unit|lesson)\b|\d+[.)]\s", line, re.I):
+        return None
+    # Match changing page counters without folding numbers in titles.
+    return re.sub(r"(?:^|\bpage\s+|[|–—-]\s*)\d+(?:\s*(?:of|/)\s*\d+)?$",
+                  " #", line, flags=re.I)
+
+
 def chunk_pages(pages):
+    pages = [[" ".join(line.split()) for line in text.splitlines() if line.strip()]
+             for text in pages]
+    readable = sum(bool(lines) for lines in pages)
+    edges = (0, -1)
+    counts = {i: Counter(_edge_key(lines[i]) for lines in pages if len(lines) > 1)
+              for i in edges}
     chunks = []
-    for page_no, text in enumerate(pages, start=1):
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for page_no, lines in enumerate(pages, start=1):
         if not lines:
             continue
-        heading = " ".join(lines[0].split()[:10])[:85]
+        # Require a majority at the same edge. Keep ambiguous short pages intact.
+        trim = []
+        for i in edges:
+            key = _edge_key(lines[i])
+            trim.append(key is not None and counts[i][key] >= max(2, readable // 2 + 1))
+        lines = lines[int(trim[0]):len(lines) - int(trim[1])] or lines
+        heading = next((line for line in lines[:3]
+                        if len(line) <= 85 and any(c.isalpha() for c in line)
+                        and not line.endswith((".", "!", "?"))),
+                       f"Page {page_no}")
         words = " ".join(lines).split()
         for start in range(0, len(words), 220):
             chunks.append(Passage(page_no, heading, " ".join(words[start:start+220])))
