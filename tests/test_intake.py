@@ -1,11 +1,44 @@
 from io import BytesIO
 
+from canon.curriculum import build
 from canon.db import db
 from canon.intake import parse_pdf
+from canon.search import retrieve
 from tests.support import Workspace, make_pdf
 
 
 class IntakeTests(Workspace):
+    def test_pdf_citations_survive_search_and_curriculum_export(self):
+        """Check the same source pages across intake, retrieval and lesson export."""
+        first = make_pdf("Spacing\nReview daily.", "",
+                         "Retrieval Practice\nRecall the lighthouse from memory.")
+        second = make_pdf("", "Retrieval Practice\nRecall the compass from memory.")
+        response = self.client.post("/projects/1/", data={"books": [
+            (BytesIO(first), "Atlas.pdf"), (BytesIO(second), "Voyage.pdf")
+        ]}, follow_redirects=True)
+        self.assertEqual(response.status_code, 200)
+        with self.app.app_context():
+            conn = db()
+            for term, source, page in [("lighthouse", "Atlas", 3), ("compass", "Voyage", 2)]:
+                hits = retrieve(conn, 1, term)
+                self.assertEqual([(h["title"], h["page_no"]) for h in hits
+                                  if term in h["body"]], [(source, page)])
+            with conn:
+                build(conn, 1)
+            evidence = conn.execute(
+                """SELECT s.title, p.page_no, s.project_id FROM evidence e
+                   JOIN lessons l ON l.id=e.lesson_id
+                   JOIN passages p ON p.id=e.passage_id
+                   JOIN sources s ON s.id=p.source_id WHERE l.project_id=?""", (1,))
+            self.assertCountEqual([tuple(row) for row in evidence],
+                                  [("Atlas", 1, 1), ("Atlas", 3, 1), ("Voyage", 2, 1)])
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+        exported = self.client.get("/projects/1/curriculum.md")
+        self.assertEqual(exported.status_code, 200)
+        citations = [line for line in exported.text.splitlines() if line.startswith("- ")]
+        self.assertCountEqual(citations, ["- Atlas · p. 1", "- Atlas · p. 3", "- Voyage · p. 2"])
+
     def test_pages_and_duplicate_upload(self):
         data = make_pdf("", "Spacing\nStudy across several days")
         for _ in range(2):
