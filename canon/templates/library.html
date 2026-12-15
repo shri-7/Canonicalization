@@ -21,12 +21,31 @@
 <button id="pick" type="button">Choose PDFs</button>
 </div>
 </form>
-<div class="row subtitle"><h2>Sources <span class="count">{{sources|length}}</span></h2>
-{% if sources %}<a href="{{url_for('curriculum.show',pid=pid)}}">View curriculum →</a>{% endif %}</div>
+{% if sources %}
+<div class="timeline" style="margin-top:22px">
+  <div><b>1 · Library indexed</b>{{sources|sum(attribute='chunks')}} passages</div>
+  <a href="{{url_for('search.find',pid=pid)}}">2 · Search evidence →</a>
+  {% if lessons %}
+    <a href="{{url_for('curriculum.show',pid=pid)}}">3 · View {{lessons}} lessons →</a>
+  {% else %}
+    <form action="{{url_for('curriculum.show',pid=pid)}}" method="post"><button>3 · Build curriculum</button></form>
+  {% endif %}
+</div>
+{% endif %}
+<div class="row subtitle"><h2>Sources <span class="count">{{sources|length}}</span></h2></div>
 {% if sources %}
 <div class="card tablebox"><table>
 <thead><tr><th>Title</th><th>Pages with text</th><th>Passages</th></tr></thead>
-<tbody>{% for s in sources %}<tr><td><strong>{{s.title}}</strong><small>{{s.kind|capitalize}}</small></td><td>{{s.readable}} / {{s.page_count}}</td><td>{{s.chunks}}</td></tr>{% endfor %}</tbody>
+<tbody>{% for s in sources %}<tr>
+  <td><strong>{{s.title}}</strong>
+    {% if s.kind=='web' %}<small><a href="{{s.uri}}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a></small>
+    {% else %}<small>{{s.kind|capitalize}}</small>{% endif %}
+  </td>
+  <td>{% if s.kind=='web' %}Web{% else %}{{s.readable}} / {{s.page_count}}
+    {% if s.readable < s.page_count %}<small>{{s.page_count - s.readable}} skipped · check for scans</small>{% endif %}
+  {% endif %}</td>
+  <td>{{s.chunks}}</td>
+</tr>{% endfor %}</tbody>
 </table></div>
 {% else %}
 <div class="card empty">Your sources will appear here after indexing.</div>
