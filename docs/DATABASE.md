@@ -37,6 +37,10 @@ One connection per request. Foreign keys are enabled on every connection. WAL pe
 
 **Privacy** — Text is stored in plaintext locally. Use trusted files and your own device. Copying only the main DB file during writes can lose data. Use SQLite backup or close the app before backup. Never push the DB, WAL or uploads.
 
+## Unified textbook storage
+
+The [textbook architecture](TEXTBOOK_ARCHITECTURE.md) describes page records, original and normalized blocks, rendered crops, chapter decisions and book jobs. These tables extend the original search and study schema. The original PDF file is not stored. The application retains local image fragments, recoverable scans and generated textbooks, including the text in them. Keep backups private.
+
 ## Inspect a local library
 
 Import a file and build an outline. Open the database with DB Browser for SQLite or run `sqlite3 -readonly instance/canon.sqlite3` from the repository root. Replace `retrieval` with a term from your file.

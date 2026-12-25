@@ -1,16 +1,17 @@
 """Local neural + fast-hash semantic embeddings backed by SQLite BLOBs and NumPy."""
+
 import json
 import os
 import re
 import sys
 import urllib.error
 import urllib.request
-from functools import lru_cache
+from contextlib import nullcontext
 from hashlib import blake2b
 from threading import Lock
 
 import numpy as np
-from flask import current_app, has_app_context
+from flask import current_app, g, has_app_context, has_request_context, request
 
 from .db import save_vectors
 
@@ -22,8 +23,11 @@ TOKEN_RE = re.compile(r"[^\W_]{2,}")
 _MODEL_LOCK = Lock()
 _MINILM = None
 _MINILM_FAILED = False
-_PROJECT_CACHE = {}
-_CACHE_LOCK = Lock()
+PREPROCESSING = "heading-body-windows-v2"
+
+
+class Unavailable(RuntimeError):
+    """The requested vector space cannot be produced."""
 
 
 def _requested_backend():
@@ -41,6 +45,11 @@ def remote_embed_url():
         return ""
     if os.environ.get("CANON_EMBEDDER", "").strip().lower() in {"hash", "fast"}:
         return ""
+    # Only a configured search request can send text. Imports and books stay local.
+    if not has_request_context() or (request.endpoint or "").split(".")[-1] not in {"find", "api_search"}:
+        return ""
+    if not os.getenv("CANON_EMBED_REVISION") or os.environ.get("CANON_ALLOW_REMOTE_INDEX") != "1":
+        return ""
     raw = os.environ.get("CANON_EMBED_URL", "").strip()
     if not raw:
         return ""
@@ -48,7 +57,7 @@ def remote_embed_url():
     return base if base.endswith("/embed") else base + "/embed"
 
 
-def _remote_embed(texts, url, model_name, token="", batch_size=256, timeout=30):
+def _remote_embed(texts, url, model_name, token="", batch_size=256, timeout=30, revision=None):
     """Send batched texts to a remote GPU /embed endpoint, returning float32 (N, DIMS) or None."""
     if not texts or not url:
         return None
@@ -62,15 +71,23 @@ def _remote_embed(texts, url, model_name, token="", batch_size=256, timeout=30):
     chunks = []
     try:
         for start in range(0, len(texts), batch_size):
-            batch = texts[start:start + batch_size]
+            batch = texts[start : start + batch_size]
             body = json.dumps({"texts": batch, "model": model_name}).encode("utf-8")
             req = urllib.request.Request(url, data=body, headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 if resp.status != 200:
                     return None
                 data = json.loads(resp.read(32 * 1024 * 1024).decode("utf-8"))
+            if not isinstance(data, dict) or data.get("model", model_name) != model_name:
+                return None
+            if revision and (
+                data.get("revision") != revision
+                or data.get("model") != model_name
+                or data.get("preprocessing") != PREPROCESSING
+            ):
+                return None
             arr = np.asarray(data.get("embeddings") or [], dtype=np.float32)
-            if arr.shape != (len(batch), DIMS):
+            if arr.shape != (len(batch), DIMS) or not np.isfinite(arr).all():
                 return None
             norms = np.linalg.norm(arr, axis=1, keepdims=True)
             arr = np.divide(arr, np.where(norms > 0, norms, 1.0), out=arr)
@@ -114,11 +131,12 @@ def _load_minilm():
 
 def active_model_name():
     backend = _requested_backend()
-    if backend == "hash":
+    if backend == "hash" or (has_app_context() and g.get("hash_fallback")):
         return MODEL_HASH
     if remote_embed_url():
         return MODEL_MINILM
-    if _load_minilm() is not None:
+    bundle = _load_minilm()
+    if bundle is not None and getattr(getattr(bundle[2], "config", None), "_commit_hash", None):
         return MODEL_MINILM
     return MODEL_HASH
 
@@ -129,7 +147,7 @@ def compute_backend_label():
     if model == MODEL_HASH:
         return "Local Hash Proxy"
     if remote_embed_url():
-        return "Kaggle Remote GPU"
+        return "Remote MiniLM"
     bundle = _load_minilm()
     if bundle is not None and len(bundle) >= 4 and bundle[3] == "cuda":
         return "Local CUDA GPU"
@@ -153,7 +171,7 @@ def _hash_embed(texts):
                 hb = int.from_bytes(blake2b(bg.encode("utf-8"), digest_size=8).digest(), "little")
                 vec[hb % DIMS] += 2.0 if (hb & 1) else -2.0
             for k in range(max(0, len(tok) - 2)):
-                tg = "#" + tok[k:k + 3]
+                tg = "#" + tok[k : k + 3]
                 ht = int.from_bytes(blake2b(tg.encode("utf-8"), digest_size=8).digest(), "little")
                 vec[ht % DIMS] += 1.0 if (ht & 1) else -1.0
         norm = float(np.linalg.norm(vec))
@@ -162,126 +180,158 @@ def _hash_embed(texts):
     return out
 
 
+def model_revision(model):
+    if model == MODEL_HASH:
+        return "blake2b-ngrams-v1"
+    if model != MODEL_MINILM:
+        raise Unavailable("Unsupported embedding model")
+    if remote_embed_url():
+        revision = os.environ.get("CANON_EMBED_REVISION", "")
+        if not revision:
+            raise Unavailable("Missing remote revision")
+        return "remote-" + revision
+    bundle = _load_minilm()
+    if bundle is None:
+        raise Unavailable("MiniLM unavailable")
+    revision = getattr(bundle[2].config, "_commit_hash", None)
+    if not revision:
+        raise Unavailable("Cannot verify local MiniLM revision")
+    return "local-" + revision
+
+
+def _batch_size():
+    try:
+        return max(1, min(256, int(os.getenv("CANON_BATCH_SIZE", "32"))))
+    except ValueError:
+        return 32
+
+
 def embed_texts(texts, model_name=None):
-    """Return L2-normalized float32 NumPy array of shape (len(texts), 384)."""
-    if not texts:
-        return np.zeros((0, DIMS), dtype=np.float32)
+    """Never substitute another vector space inside a batch."""
     target = model_name or active_model_name()
-    if target == MODEL_MINILM:
-        r_url = remote_embed_url()
-        if r_url:
-            token = os.environ.get("CANON_GPU_TOKEN", "").strip()
-            r_mat = _remote_embed(texts, r_url, target, token=token)
-            if r_mat is not None:
-                return r_mat
-        bundle = _load_minilm()
-        if bundle is not None:
-            torch, tok, mod = bundle[0], bundle[1], bundle[2]
-            device = bundle[3] if len(bundle) >= 4 else "cpu"
-            batch_size = 128 if device == "cuda" else 32
-            chunks = []
-            with torch.no_grad():
-                for start in range(0, len(texts), batch_size):
-                    batch = texts[start:start + batch_size]
-                    enc = tok(
-                        batch,
-                        padding=True,
-                        truncation=True,
-                        max_length=256,
-                        return_tensors="pt",
-                    )
-                    if device != "cpu":
-                        enc = {k: v.to(device) for k, v in enc.items()}
-                    out = mod(**enc).last_hidden_state
-                    mask = enc["attention_mask"].unsqueeze(-1).float()
-                    pooled = (out * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
-                    normed = torch.nn.functional.normalize(pooled, p=2, dim=1)
-                    chunks.append(normed.cpu().numpy().astype(np.float32))
-            return np.vstack(chunks)
-    return _hash_embed(texts)
+    if not texts or target == MODEL_HASH:
+        return _hash_embed(texts)
+    revision = model_revision(target)
+    if url := remote_embed_url():
+        result = _remote_embed(
+            texts,
+            url,
+            target,
+            token=os.getenv("CANON_GPU_TOKEN", ""),
+            batch_size=_batch_size(),
+            revision=revision.removeprefix("remote-"),
+        )
+        if result is None:
+            raise Unavailable("Remote MiniLM failed verification")
+        return result
+    torch, tokenizer, encoder, device = _load_minilm()
+    size = _batch_size()
+    result = np.zeros((len(texts), DIMS), dtype=np.float32)
+    try:
+        with torch.no_grad():
+            for start in range(0, len(texts), size):
+                enc = tokenizer(
+                    texts[start : start + size],
+                    padding=True,
+                    truncation=True,
+                    max_length=256,
+                    return_overflowing_tokens=True,
+                    return_tensors="pt",
+                )
+                owners = enc.pop("overflow_to_sample_mapping").numpy()
+                for offset in range(0, len(owners), size):
+                    batch = {k: v[offset : offset + size].to(device) for k, v in enc.items()}
+                    states = encoder(**batch).last_hidden_state
+                    mask = batch["attention_mask"].unsqueeze(-1).float()
+                    sums = (states * mask).sum(dim=1).cpu().numpy()
+                    np.add.at(result, start + owners[offset : offset + size], sums)
+        norms = np.linalg.norm(result, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms == 0).any():
+            raise Unavailable("Invalid neural output")
+        return result / norms
+    except (RuntimeError, ValueError, KeyError, TypeError) as exc:
+        raise Unavailable("MiniLM inference failed") from exc
 
 
-@lru_cache(maxsize=256)
-def embed_query(query, model_name):
-    return embed_texts([query], model_name=model_name)[0]
+def _index(conn, project_id, model, batch_limit):
+    revision = model_revision(model)
+    cursor = conn.execute(
+        """SELECT p.id, p.heading, p.body FROM passages p
+           JOIN sources s ON s.id=p.source_id
+           LEFT JOIN passage_vectors v ON v.passage_id=p.id
+           WHERE s.project_id=? AND (v.passage_id IS NULL OR v.model<>? OR v.dims<>?
+             OR length(v.vector)<>? OR v.revision<>? OR v.preprocessing<>?)
+           ORDER BY p.id""",
+        (project_id, model, DIMS, DIMS * 4, revision, PREPROCESSING),
+    )
+    total = 0
+    while rows := cursor.fetchmany(max(1, min(batch_limit, _batch_size()))):
+        mat = embed_texts([r["heading"] + ". " + r["body"] for r in rows], model)
+        if mat.shape != (len(rows), DIMS) or not np.isfinite(mat).all():
+            raise Unavailable("Incompatible batch")
+        save_vectors(
+            conn,
+            model,
+            [(r["id"], DIMS, v.astype(np.float32).tobytes()) for r, v in zip(rows, mat)],
+            revision,
+            PREPROCESSING,
+        )
+        total += len(rows)
+    return total
+
+
+def _fallback():
+    if has_app_context():
+        g.hash_fallback = True
+    return MODEL_HASH
 
 
 def ensure_project_vectors(conn, project_id, model_name=None, batch_limit=500):
-    """Compute and store missing passage embeddings for a project."""
+    """batch_limit bounds memory, never library coverage. Caller owns the transaction."""
     model = model_name or active_model_name()
-    rows = conn.execute(
-        """SELECT p.id, p.heading, p.body
-           FROM passages p
-           JOIN sources s ON s.id = p.source_id
-           LEFT JOIN passage_vectors pv ON pv.passage_id = p.id AND pv.model = ?
-           WHERE s.project_id = ? AND pv.passage_id IS NULL
-           ORDER BY p.id
-           LIMIT ?""",
-        (model, project_id, batch_limit),
-    ).fetchall()
-    if not rows:
-        return 0
-    texts = [f"{r['heading']}. {r['body'][:1400]}" for r in rows]
-    mat = embed_texts(texts, model_name=model)
-    payload = [(r["id"], mat.shape[1], mat[i].tobytes()) for i, r in enumerate(rows)]
-    save_vectors(conn, model, payload)
-    with _CACHE_LOCK:
-        _PROJECT_CACHE.pop(project_id, None)
-    return len(rows)
+    try:
+        return _index(conn, project_id, model, batch_limit)
+    except Unavailable:
+        if model == MODEL_HASH:
+            raise
+        # Rebuild every incompatible row, including any earlier successful neural batches.
+        return _index(conn, project_id, _fallback(), batch_limit)
 
 
-def _project_matrix(conn, project_id, model):
-    db_path = conn.execute("PRAGMA database_list").fetchone()[2] or ""
-    sig_row = conn.execute(
-        """SELECT count(pv.passage_id) AS cnt, coalesce(max(pv.passage_id), 0) AS mx
-           FROM passage_vectors pv
-           JOIN passages p ON p.id = pv.passage_id
-           JOIN sources s ON s.id = p.source_id
-           WHERE s.project_id = ? AND pv.model = ?""",
-        (project_id, model),
-    ).fetchone()
-    sig = (db_path, model, sig_row["cnt"], sig_row["mx"])
-    with _CACHE_LOCK:
-        cached = _PROJECT_CACHE.get(project_id)
-        if cached and cached[0] == sig:
-            return cached[1], cached[2]
-
-    rows = conn.execute(
-        """SELECT pv.passage_id, pv.vector, pv.dims
-           FROM passage_vectors pv
-           JOIN passages p ON p.id = pv.passage_id
-           JOIN sources s ON s.id = p.source_id
-           WHERE s.project_id = ? AND pv.model = ?
-           ORDER BY pv.passage_id""",
-        (project_id, model),
-    ).fetchall()
-    if not rows:
-        return np.zeros((0,), dtype=np.int64), np.zeros((0, DIMS), dtype=np.float32)
-    ids = np.array([r["passage_id"] for r in rows], dtype=np.int64)
-    dims = rows[0]["dims"]
-    mat = np.frombuffer(b"".join(r["vector"] for r in rows), dtype=np.float32).reshape(len(rows), dims).copy()
-    with _CACHE_LOCK:
-        _PROJECT_CACHE[project_id] = (sig, ids, mat)
-    return ids, mat
+def _matrix(conn, project_id, query=None):
+    model = active_model_name()
+    with nullcontext() if conn.in_transaction else conn:
+        for attempt in range(2):
+            try:
+                q = embed_texts([query], model)[0] if query else None
+                _index(conn, project_id, model, _batch_size())
+                break
+            except Unavailable:
+                if attempt or model == MODEL_HASH:
+                    raise
+                model = _fallback()
+        rows = conn.execute(
+            """SELECT v.passage_id,v.vector FROM passage_vectors v
+               JOIN passages p ON p.id=v.passage_id JOIN sources s ON s.id=p.source_id
+               WHERE s.project_id=? AND v.model=? AND v.revision=? AND v.preprocessing=?
+               ORDER BY v.passage_id""",
+            (project_id, model, model_revision(model), PREPROCESSING),
+        ).fetchall()
+        ids = np.array([r[0] for r in rows], dtype=np.int64)
+        mat = np.frombuffer(b"".join(r[1] for r in rows), dtype=np.float32).reshape(-1, DIMS)
+        if not np.isfinite(mat).all():
+            conn.executemany(
+                "DELETE FROM passage_vectors WHERE passage_id=?",
+                [(int(i),) for i in ids[~np.isfinite(mat).all(axis=1)]],
+            )
+            return _matrix(conn, project_id, query)
+        return ids, mat, q
 
 
 def semantic_search(conn, project_id, query, top_k=36, *, lesson_id=None, kind=None):
-    """Return [(passage_id, cosine_similarity), ...] ordered descending."""
     if not query.strip() or top_k <= 0:
         return []
-    model = active_model_name()
-    # Ensure vectors exist; use an explicit transaction only if not already inside one.
-    if conn.in_transaction:
-        ensure_project_vectors(conn, project_id, model_name=model, batch_limit=256)
-    else:
-        with conn:
-            ensure_project_vectors(conn, project_id, model_name=model, batch_limit=256)
-
-    ids, mat = _project_matrix(conn, project_id, model)
-    if len(ids) == 0:
-        return []
-
-    qvec = embed_query(query[:400], model)
+    ids, mat, qvec = _matrix(conn, project_id, query)
     scores = mat @ qvec
 
     allowed = None
@@ -295,8 +345,10 @@ def semantic_search(conn, project_id, query, top_k=36, *, lesson_id=None, kind=N
                 clauses.append("s.kind = ?")
                 params.append(kind)
         if lesson_id is not None:
-            clauses.append("EXISTS (SELECT 1 FROM evidence e JOIN lessons l ON e.lesson_id=l.id "
-                           "WHERE e.passage_id=p.id AND l.id=? AND l.project_id=s.project_id)")
+            clauses.append(
+                "EXISTS (SELECT 1 FROM evidence e JOIN lessons l ON e.lesson_id=l.id "
+                "WHERE e.passage_id=p.id AND l.id=? AND l.project_id=s.project_id)"
+            )
             params.append(lesson_id)
         rows = conn.execute(
             f"SELECT p.id FROM passages p JOIN sources s ON s.id=p.source_id WHERE {' AND '.join(clauses)}",
@@ -313,22 +365,10 @@ def semantic_search(conn, project_id, query, top_k=36, *, lesson_id=None, kind=N
         if len(ids) == 0:
             return []
 
-    k = min(top_k, len(scores))
-    if k == len(scores):
-        order = np.argsort(-scores, kind="mergesort")
-    else:
-        part = np.argpartition(-scores, k - 1)[:k]
-        order = part[np.argsort(-scores[part], kind="mergesort")]
+    order = np.argsort(-scores, kind="stable")[:top_k]
     return [(int(ids[i]), float(scores[i])) for i in order]
 
 
 def project_passage_vectors(conn, project_id):
-    """Return {passage_id: float32_vector} for all passages in a project."""
-    model = active_model_name()
-    if conn.in_transaction:
-        ensure_project_vectors(conn, project_id, model_name=model, batch_limit=1000)
-    else:
-        with conn:
-            ensure_project_vectors(conn, project_id, model_name=model, batch_limit=1000)
-    ids, mat = _project_matrix(conn, project_id, model)
+    ids, mat, _ = _matrix(conn, project_id)
     return {int(ids[i]): mat[i] for i in range(len(ids))}

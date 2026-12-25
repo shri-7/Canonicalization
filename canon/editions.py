@@ -215,7 +215,9 @@ def history(pid):
         """SELECT e.*, (SELECT group_concat(s.title, ', ') FROM edition_sources es
            JOIN sources s ON s.id=es.source_id WHERE es.edition_id=e.id AND s.project_id=e.project_id) titles
            FROM editions e WHERE e.project_id=? AND e.mode IN ('book', 'summary') ORDER BY e.rowid DESC""", (pid,)).fetchall()
-    return render_template("editions.html", runs=runs)
+    books = db().execute("SELECT id,title,state FROM textbooks WHERE project_id=? ORDER BY rowid DESC",
+                         (pid,)).fetchall()
+    return render_template("editions.html", runs=runs, books=books)
 
 
 @bp.post("/")
@@ -445,7 +447,8 @@ def reader(pid, job):
     for source in sources:
         source["count"] = sum(len(ch["points"]) for ch in chapters_list if ch["sid"] == source["id"])
     label = "Book summary" if run["mode"] == "summary" else "Study book"
-    download = request.args.get("download")
+    preview = request.args.get("preview")=="pdf"
+    download = "pdf" if preview else request.args.get("download")
     if download and not count:
         abort(409)
     if download in {"pdf", "md"}:
@@ -456,7 +459,7 @@ def reader(pid, job):
         from .pdf_export import render_study_pdf
         pdf = render_study_pdf(title, chapters_list, summary=run["mode"] == "summary")
         return Response(pdf, mimetype="application/pdf",
-                        headers={"Content-Disposition": "attachment; filename=study.pdf"})
+                        headers={"Content-Disposition": ("inline" if preview else "attachment")+"; filename=study.pdf"})
     if download == "md":
         from .curriculum import markdown_text
         lines = ["# " + markdown_text(title)]

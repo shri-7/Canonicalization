@@ -91,15 +91,22 @@ def embed():
                 truncation=True,
                 max_length=256,
                 return_tensors="pt",
+                return_overflowing_tokens=True,
             ).to(DEVICE)
-            out = _EMB_MOD(**enc).last_hidden_state.float()
-            mask = enc["attention_mask"].unsqueeze(-1).float()
-            pooled = (out * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1e-9)
+            owners = enc.pop("overflow_to_sample_mapping")
+            pooled = torch.zeros((len(batch), 384), device=DEVICE)
+            for offset in range(0, len(owners), batch_size):
+                windows = {k: v[offset:offset+batch_size] for k,v in enc.items()}
+                out = _EMB_MOD(**windows).last_hidden_state.float()
+                mask = windows["attention_mask"].unsqueeze(-1).float()
+                pooled.index_add_(0, owners[offset:offset+batch_size], (out * mask).sum(dim=1))
             normed = torch.nn.functional.normalize(pooled, p=2, dim=1)
             chunks.append(normed.cpu().numpy().astype(np.float32))
     mat = np.vstack(chunks)
     return jsonify({
         "embeddings": mat.tolist(),
+        "revision": getattr(_EMB_MOD.config, "_commit_hash", None),
+        "preprocessing": "heading-body-windows-v2",
         "model": EMBED_MODEL_ID,
         "dims": int(mat.shape[1]),
         "count": len(clean_texts),

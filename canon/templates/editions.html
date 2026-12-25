@@ -2,6 +2,12 @@
 {% block title %}My books{% endblock %}
 {% block content %}
 <h1>My books</h1>
+{% if books %}
+<h2>Unified textbooks</h2>
+<div class="shelf">{% for book in books %}
+<a class="volume" href="{{url_for('textbooks.report',pid=pid,job=book.id)}}"><strong>{{book.title}}</strong><span>{{book.state|capitalize}} →</span></a>
+{% endfor %}</div>
+{% endif %}
 {% if runs %}
 <p class="intro">Your saved summaries and study books.</p>
 <div class="shelf">
@@ -15,10 +21,10 @@
 </a>
 {% endfor %}
 </div>
-{% else %}
+{% elif not books %}
 <div class="first-run">
   <h2>Your reading list is empty</h2>
-  <p>Select books in the library to create a summary or study book.</p>
+  <p>Select books in the library to generate a textbook or summary.</p>
   <a class="primary" href="{{url_for('intake.library',pid=pid)}}">Go to library</a>
 </div>
 {% endif %}

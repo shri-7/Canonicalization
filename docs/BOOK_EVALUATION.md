@@ -1,5 +1,7 @@
 # Study book evaluation
 
+For the primary unified textbook use the [textbook evaluation](TEXTBOOK_EVALUATION.md).
+
 Add two selectable-text PDFs to a clean test library. Use a temporary database for each corpus. Note the commit, OS, Python version, book and page counts, compute option and any skipped pages. Keep book text and account details off GitHub.
 
 ## Repeatable checks
@@ -20,6 +22,6 @@ For each failure record the source page, output chapter, expected and observed b
 
 ## Scope
 
-The primary Library actions produce extractive editions. Sources remain separate and in import order. Each detected chapter contributes one sentence for a summary and up to four for a study book. The ranker uses term overlap, chapter headings, page diversity and a preference for retaining qualifiers. It can miss important ideas. It samples up to 384 candidate sentences per chapter. English heading and sentence heuristics may miss scanned, multilingual or unusually formatted books. Long unnumbered documents use page bands when headings fragment excessively.
+The optional short Library actions produce extractive editions. Sources remain separate and in import order. Each detected chapter contributes one sentence for a summary and up to four for a study book. The ranker uses term overlap, chapter headings, page diversity and a preference for retaining qualifiers. It can miss important ideas. It samples up to 384 candidate sentences per chapter. English heading and sentence heuristics may miss scanned, multilingual or unusually formatted books. Long unnumbered documents use page bands when headings fragment excessively.
 
 **Lessons → Course book** uses the earlier cross-source comparison engine. Review any synthesized comparisons before use.

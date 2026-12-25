@@ -17,7 +17,7 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from .author import humanize_search_response
 from .db import Passage, add_source, db
 from .discourse import frame_alignment
-from .embeddings import ensure_project_vectors, remote_embed_url, semantic_search
+from .embeddings import active_model_name, ensure_project_vectors, remote_embed_url, semantic_search
 from .generation import generate
 
 bp = Blueprint("search", __name__)
@@ -48,7 +48,7 @@ def _norm(features):
     return sqrt(sum(n * n for n in features.values()))
 
 
-def _rerank(candidates, query, semantic_ranks=None, *, query_text=""):
+def _rerank(candidates, query, semantic_ranks=None, *, query_text="", semantic_only=()):
     """Fuse BM25 order, lexical cosine order, dense semantic rank, and SVO action-frame context."""
     if len(candidates) < 2 and not semantic_ranks:
         return candidates
@@ -74,7 +74,7 @@ def _rerank(candidates, query, semantic_ranks=None, *, query_text=""):
 
     def fusion(item):
         rank, row = item
-        bm25_component = 1 / (10 + rank)
+        bm25_component = 0 if row["id"] in semantic_only else 1 / (10 + rank)
         lex_component = 1 / (10 + ranks[row["id"]])
         score = bm25_component + lex_component
         if sem_map:
@@ -140,7 +140,7 @@ def retrieve(conn, project_id, query, limit=6, *, lesson_id=None, kind=None):
             for pid in extra_ids:
                 if pid in extra_map:
                     rows.append(extra_map[pid])
-        reranked = _rerank(rows, vector, semantic_ranks=sem_ranks if sem_ranks else None, query_text=query)
+        reranked = _rerank(rows, vector, semantic_ranks=sem_ranks if sem_ranks else None, query_text=query, semantic_only=set(extra_ids))
         for idx, r in enumerate(reranked):
             cos = max(0.0, sem_scores.get(r["id"], 0.0))
             rrf_pct = round(min(99, max(20, 45 * cos + 55 / (1 + idx * 0.28))))
@@ -522,5 +522,5 @@ def find(pid):
                            brief=brief, lesson=lesson, linked=linked,
                            article=article[:100], error=error, evidence=evidence,
                            references=references, warning=warning,
-                           remote_search=bool(remote_embed_url()),
+                           remote_search=bool(remote_embed_url()), embedder=active_model_name(),
                            remote_answer=bool(os.environ.get("CANON_LLM_URL", "").strip()))

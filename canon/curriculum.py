@@ -442,10 +442,11 @@ def export_book_pdf(pid):
         book_plan = compile_book_plan(conn, pid, g.library["name"])
     pdf_bytes = render_curriculum_pdf(book_plan)
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", g.library["name"]).strip("_") or "curriculum_book"
+    disposition = "inline" if request.args.get("preview")=="pdf" else "attachment"
     return Response(
         pdf_bytes,
         mimetype="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{slug}.pdf"'},
+        headers={"Content-Disposition": f'{disposition}; filename="{slug}.pdf"'},
     )
 
 

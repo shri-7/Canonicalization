@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS passage_vectors (
     passage_id INTEGER PRIMARY KEY REFERENCES passages(id) ON DELETE CASCADE,
     model TEXT NOT NULL,
     dims INTEGER NOT NULL CHECK (dims > 0),
+    revision TEXT NOT NULL DEFAULT '',
+    preprocessing TEXT NOT NULL DEFAULT '',
     vector BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS lesson_meta (
@@ -115,4 +117,89 @@ CREATE TABLE IF NOT EXISTS edition_points (
     start_offset INTEGER NOT NULL CHECK(start_offset >= 0),
     end_offset INTEGER NOT NULL CHECK(end_offset > start_offset),
     PRIMARY KEY(edition_id,chapter,passage_id,start_offset)
+);
+
+CREATE TRIGGER IF NOT EXISTS invalidate_vectors AFTER UPDATE OF heading,body ON passages
+BEGIN
+    DELETE FROM passage_vectors WHERE passage_id=new.id;
+END;
+
+-- Additive, opt-in textbook data. Older sources can be read from passages alone.
+CREATE TABLE IF NOT EXISTS document_pages (
+    source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    page_no INTEGER NOT NULL,
+    filename TEXT NOT NULL,
+    status TEXT NOT NULL,
+    warning TEXT NOT NULL,
+    extraction_ms REAL NOT NULL,
+    visual_ms REAL NOT NULL,
+    ocr_ms REAL NOT NULL,
+    PRIMARY KEY(source_id,page_no)
+);
+CREATE TABLE IF NOT EXISTS content_blocks (
+    id INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL,
+    page_no INTEGER NOT NULL,
+    ordinal INTEGER NOT NULL,
+    category TEXT NOT NULL,
+    heading TEXT NOT NULL,
+    section TEXT NOT NULL,
+    original TEXT NOT NULL,
+    normalized TEXT NOT NULL,
+    x0 REAL, y0 REAL, x1 REAL, y1 REAL,
+    picture BLOB,
+    digest TEXT,
+    UNIQUE(source_id,page_no,ordinal),
+    FOREIGN KEY(source_id,page_no) REFERENCES document_pages ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS textbooks (
+    id TEXT PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    state TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    backend TEXT,
+    pdf BLOB,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS textbook_sources (
+    book TEXT NOT NULL REFERENCES textbooks(id) ON DELETE CASCADE,
+    source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+    PRIMARY KEY(book,source_id)
+);
+CREATE INDEX IF NOT EXISTS books_by_source ON textbook_sources(source_id);
+CREATE TRIGGER IF NOT EXISTS remove_textbook BEFORE DELETE ON sources
+BEGIN
+    DELETE FROM textbooks WHERE id IN (SELECT book FROM textbook_sources WHERE source_id=OLD.id);
+END;
+CREATE TABLE IF NOT EXISTS book_ledger (
+    book TEXT NOT NULL REFERENCES textbooks(id) ON DELETE CASCADE,
+    block INTEGER NOT NULL REFERENCES content_blocks(id) ON DELETE CASCADE,
+    part INTEGER NOT NULL, chapter INTEGER NOT NULL, concept TEXT NOT NULL,
+    disposition TEXT NOT NULL, reason TEXT NOT NULL,
+    retained INTEGER REFERENCES content_blocks(id) ON DELETE CASCADE,
+    PRIMARY KEY(book,block)
+);
+CREATE TABLE IF NOT EXISTS book_edges (
+    book TEXT NOT NULL REFERENCES textbooks(id) ON DELETE CASCADE,
+    prior INTEGER NOT NULL, subsequent INTEGER NOT NULL,
+    evidence INTEGER REFERENCES content_blocks(id) ON DELETE CASCADE,
+    rule TEXT NOT NULL,
+    PRIMARY KEY(book,prior,subsequent)
+);
+CREATE TABLE IF NOT EXISTS book_timings (
+    book TEXT NOT NULL REFERENCES textbooks(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL, milliseconds REAL NOT NULL,
+    PRIMARY KEY(book,stage)
+);
+CREATE TABLE IF NOT EXISTS block_chunks (
+    block INTEGER NOT NULL REFERENCES content_blocks(id) ON DELETE CASCADE,
+    passage INTEGER NOT NULL REFERENCES passages(id) ON DELETE CASCADE,
+    start_char INTEGER NOT NULL,
+    end_char INTEGER NOT NULL,
+    PRIMARY KEY(block,passage)
+);
+CREATE TABLE IF NOT EXISTS import_cost (
+    source_id INTEGER PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+    embedding_ms REAL NOT NULL
 );

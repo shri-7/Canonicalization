@@ -4,8 +4,8 @@
 {% set books = sources|rejectattr("kind","equalto","web")|list %}
 {% set has_uploads = books|selectattr('kind','equalto','book')|list|length > 0 %}
 <h1>Your library</h1>
-<p class="intro">Add your reading material, then choose books for a summary or study book.</p>
-<form id="upload" method="post" enctype="multipart/form-data">
+<p class="intro">Choose books to combine into a single textbook with source notes.</p>
+<form id="upload" data-active="{{active.id if active else ''}}" method="post" enctype="multipart/form-data">
 <div class="drop">
 <div>
 <h2>Drop your books here</h2>
@@ -17,6 +17,14 @@
 
 </div>
 </form>
+<div id="import-progress" class="card task-progress" {% if not finished and not active %}hidden{% endif %}>
+  <div class="row"><strong data-stage role="status">{{finished.stage if finished else 'Preparing import'}}</strong>
+    <span data-percent>{{'100%' if finished and finished.state=='ready' else ''}}</span></div>
+  <progress max="100" aria-label="Import progress" {% if finished and finished.state=='ready' %}value="100"{% elif finished %}hidden{% else %}value="0"{% endif %}></progress>
+  <small data-detail>{{finished.detail if finished else ''}}</small>
+  <div data-notices>{% if finished %}{% for message in finished.messages %}<p>{{message}}</p>{% endfor %}{% endif %}</div>
+  <small class="reconnect" role="status"></small>
+</div>
 {% if sources %}
 <div class="row subtitle"><h2>Sources <span class="count">{{sources|length}}</span></h2>
 {% if books %}<label class="check"><input type="checkbox" id="all">Select all</label>{% endif %}</div>
@@ -24,17 +32,18 @@
 {% for s in sources %}
 <div class="volume">
   <label class="volume-info">
-    {% if s.kind!='web' %}<input type="checkbox" name="source" value="{{s.id}}" form="make" {% if not has_uploads or s.kind != "sample" %}checked{% endif %}>{% endif %}
+    {% if s.kind!='web' %}<input type="checkbox" name="source" value="{{s.id}}" data-pages="{{s.page_count}}" form="make" {% if not has_uploads or s.kind != "sample" %}checked{% endif %}>{% endif %}
     <span class="spine hue-{{loop.index0 % 3}}" aria-hidden="true">{{s.title[0]|upper}}</span>
     <span><strong>{{s.title}}</strong>
     <small>{% if s.kind=='web' %}Wikipedia · Search only{% else %}
     {% if s.kind == 'sample' %}Sample · {% endif %}{{s.page_count}} page{{'s' if s.page_count!=1}}
-    {% if s.kind == 'book' and s.readable < s.page_count %} · {{s.page_count - s.readable}} skipped (no selectable text){% endif %}
+    {% if s.visual %} · {{s.visual}} image-only{% endif %}
+    {% if s.kind == 'book' and s.readable + s.visual < s.page_count %} · {{s.page_count - s.readable - s.visual}} skipped (no selectable text){% endif %}
     {% endif %}</small></span>
   </label>
   <div class="row">
     {% if s.kind=='web' %}<a href="{{s.uri}}" target="_blank" rel="noopener noreferrer">Article ↗</a>
-    {% else %}<a href="{{url_for('intake.source_summary',pid=pid,sid=s.id)}}">Preview</a>{% endif %}
+    {% elif s.readable %}<a href="{{url_for('intake.source_summary',pid=pid,sid=s.id)}}">Preview</a>{% endif %}
     <form method="post" action="{{url_for('intake.remove_source',pid=pid,sid=s.id)}}" onsubmit="return confirm('Remove this source and all saved books and summaries that use it?')"><button class="remove" title="Remove source" aria-label="Remove {{s.title}}">×</button></form>
   </div>
 </div>
@@ -44,6 +53,19 @@
 <form id="make" class="composer" method="post" action="{{url_for('editions.create',pid=pid)}}">
 <div class="row">
   <strong id="selection" aria-live="polite"></strong>
+  <input type="text" name="title" maxlength="140" aria-label="Textbook title" placeholder="Textbook title (optional)">
+  <select name="length" aria-label="Reading length" style="width:auto">
+    <option value="research" selected>Balanced · 40%</option>
+    <option value="third">Essential · one third</option>
+    <option value="half">Detailed · one half</option>
+    <option value="brief">Quick review</option>
+    <option value="concise">Concise excerpts</option>
+    <option value="full">Full textbook</option>
+  </select>
+  <button id="unify" formaction="{{url_for('textbooks.create',pid=pid)}}" formnovalidate>Generate Unified Textbook</button>
+</div>
+<small id="page-target" aria-live="polite">Study editions aim for one third to one half of the selected pages.</small>
+<details><summary>Short summaries and study books</summary>
   <div class="actions">
     <select name="engine" id="engine" aria-label="Where to process your books" data-url="{{url_for('editions.connection',pid=pid)}}">
       <option value="local">This device</option>
@@ -52,7 +74,6 @@
     <button class="soft" name="mode" value="summary">Summarize</button>
     <button name="mode" value="book">Create book</button>
   </div>
-</div>
 <div id="remote-options" hidden>
   <div class="row">
     <small id="connection" role="status"></small>
@@ -63,6 +84,7 @@
     I agree to share numerical patterns from the selected books with the connected cloud service. This uses my allowance. The files stay on this device, and the processed data stays in my cloud account until I remove it.
   </label>
 </div>
+</details>
 </form>
 {% endif %}
 {% endif %}

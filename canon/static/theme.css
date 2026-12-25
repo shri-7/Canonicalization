@@ -103,3 +103,44 @@ main>section {padding-top:30px;max-width:1040px}
   .brand {font-size:17px}
   .volume>div:first-child {min-width:0}
 }
+
+.composer input[name=title] {flex:1 1 185px;width:auto;font-size:15px}
+.composer details,.composer small {margin-top:10px}
+.composer summary,.card summary {cursor:pointer;font-weight:600}
+.composer summary {font-size:14px;color:var(--green);margin-bottom:8px}
+.audit {padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.audit p {white-space:pre-wrap;margin:6px 0}
+@media(max-width:650px) {
+  #unify,.composer input[name=title] {width:100%}
+}
+.audit .original {display:block;max-width:100%;max-height:460px;margin:12px 0}
+
+.task-progress {margin:16px 0}
+.task-progress [data-percent] {color:var(--green);font-weight:650;font-variant-numeric:tabular-nums}
+.task-progress progress {appearance:none;width:100%;height:10px;border:0;border-radius:8px;overflow:hidden;display:block;margin:13px 0;background:var(--line);accent-color:var(--green)}
+.task-progress progress::-webkit-progress-bar {background:var(--line)}
+.task-progress progress::-webkit-progress-value {background:var(--green);border-radius:8px}
+.task-progress progress::-moz-progress-bar {background:var(--green);border-radius:8px}
+.task-progress .reconnect:not(:empty),.task-progress [data-notices] p {margin-top:10px}
+.pdf-reader {padding:0;overflow:hidden}
+.pdf-reader .pdf-heading {padding:15px 20px}
+.pdf-toolbar {border-top:1px solid var(--line);padding:10px 20px;background:color-mix(in srgb,var(--green) 4%,transparent)}
+.pdf-toolbar button {padding:6px 12px}
+.pdf-toolbar label {display:flex;align-items:center;gap:8px}
+.pdf-toolbar input {width:4.5em;padding:5px 4px;text-align:center;font-variant-numeric:tabular-nums}
+.pdf-toolbar input::-webkit-inner-spin-button {appearance:none}
+.pdf-reader .pdf-canvas {background:color-mix(in srgb,var(--muted) 16%,transparent);padding:16px;max-height:76vh;overflow:auto;overscroll-behavior:contain}
+.pdf-canvas img {display:block;margin:0 auto;width:auto;max-width:100%;max-height:70vh;box-shadow:0 3px 14px #12112030}
+.pdf-canvas.zoomed img {max-width:none;max-height:none;width:max(100%,830px)}
+.pdf-canvas[aria-busy=true] img {opacity:.5}
+.pdf-canvas:has(img[hidden]) {display:none}
+.preview-message:not(:empty) {padding:14px 18px;color:var(--muted)}
+#retry-preview {margin:0 18px 15px}
+@media(max-width:580px) {
+  .pdf-reader .pdf-heading,.pdf-toolbar {padding:12px}
+  .pdf-toolbar,.pdf-toolbar form {gap:7px;font-size:13px}
+  .pdf-toolbar button {padding:7px 9px}
+  .pdf-reader .pdf-canvas {padding:6px}
+  .pdf-toolbar input {width:3.6em}
+  .pdf-heading .row {width:100%}
+}

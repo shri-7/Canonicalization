@@ -2,14 +2,14 @@
 import re
 from collections import Counter
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
+from time import perf_counter
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
-from pypdf import PdfReader
+from . import documents, imports
 
 from .db import Passage, add_source, db, delete_source, list_sources
-from .embeddings import ensure_project_vectors, remote_embed_url
+from .embeddings import ensure_project_vectors
 from .summarizer import summarize_source
 
 bp = Blueprint("intake", __name__)
@@ -333,51 +333,37 @@ def chunk_pages(pages):
                                             if _title(line)), f"Page {page_no}")
                 body_lines = lines[start:end]
             block = " ".join(body_lines)
-            block = re.sub(r"([A-Za-z]{2,})-\s+([a-z]{2,})", r"\1\2", block)
             for piece in _split_chunks(block, max_words=220):
                 chunks.append(Passage(page_no, heading, piece))
     return chunks
 
 
-def _recover_with_pdfplumber(data, pages):
-    """Fallback layout extraction for pages where pypdf yields nothing."""
-    empty_indices = [i for i, text in enumerate(pages) if not text.strip()]
-    if not empty_indices or len(pages) > 200:
-        return pages
-    try:
-        import logging
-        import pdfplumber
-        logging.getLogger("pdfminer").setLevel(logging.ERROR)
-    except ImportError:
-        return pages
-    try:
-        with pdfplumber.open(BytesIO(data)) as pdf:
-            for idx in empty_indices:
-                if idx < len(pdf.pages):
-                    recovered = pdf.pages[idx].extract_text() or ""
-                    if recovered.strip():
-                        pages[idx] = recovered
-    except Exception:
-        pass
-    return pages
+def _search_pages(pages):
+    return chunk_pages(["\n".join(b.original for b in page.blocks) for page in pages])
+
+
+def rich_chunks(pages):
+    """Keep heading/section ancestry and normalized block offsets for search."""
+    if not any(b.bounds[0] is not None for page in pages for b in page.blocks):
+        return _search_pages(pages), []
+    chunks, links = [], []
+    for number,page in enumerate(pages,1):
+        for ordinal,b in enumerate(page.blocks):
+            if b.category in {"failed","folio"}:
+                continue
+            context = " · ".join(x for x in (b.heading,b.section) if x) or f"Page {number}"
+            text = " ".join(b.original.split())
+            offset = 0
+            for piece in _split_chunks(text):
+                chunks.append(Passage(number,context,piece))
+                links.append((number,ordinal,len(chunks)-1,offset,offset+len(piece)))
+                offset += len(piece)+1
+    return chunks, links
 
 
 def parse_pdf(data):
-    if not data.startswith(b"%PDF-"):
-        raise ValueError("Choose a PDF file.")
-    try:
-        reader = PdfReader(BytesIO(data), strict=False)
-        if reader.is_encrypted:
-            raise ValueError
-        pages = [page.extract_text() or "" for page in reader.pages]
-    except Exception as exc:
-        raise ValueError("Unable to read this PDF. Check for encryption or damage.") from exc
-    if any(not p.strip() for p in pages) and any(p.strip() for p in pages):
-        # Recover complex layout pages without altering blank test pages.
-        pass
-    elif not any(p.strip() for p in pages):
-        pages = _recover_with_pdfplumber(data, pages)
-    chunks = chunk_pages(pages)
+    pages = documents.extract(data)
+    chunks = _search_pages(pages)
     if not chunks:
         raise ValueError("No selectable text. Run OCR on scanned pages first.")
     return len(pages), chunks
@@ -424,53 +410,82 @@ def parse_text(data, *, is_markdown=False):
     return page_count, passages
 
 
+def _import_one(conn, pid, filename, data, notify, progress):
+    title = Path(filename).stem[:160] or "Untitled"
+    ext = Path(filename).suffix.lower()
+    if not data:
+        notify(f"{title} — file is empty.")
+        return False
+    digest = sha256(data).hexdigest()
+    if conn.execute("SELECT 1 FROM sources WHERE project_id=? AND digest=?",
+                    (pid, digest)).fetchone():
+        notify(f"{title} is already in your library.")
+        return False
+    pages, links = None, []
+    try:
+        if ext in {".md", ".markdown"}:
+            count, chunks = parse_text(data, is_markdown=True)
+        elif ext == ".txt":
+            count, chunks = parse_text(data, is_markdown=False)
+        else:
+            pages = documents.extract(data, on_page=lambda n,total: progress("Reading pages",n,total))
+            count = len(pages)
+            chunks, links = rich_chunks(pages)
+            if not chunks and not any(b.picture for page in pages for b in page.blocks):
+                raise ValueError(f"No readable text or images on {count} page(s). Check the original PDF.")
+    except ValueError as exc:
+        notify(f"{title} — {exc}")
+        return False
+    progress("Preparing the search index",count,count)
+    missing = count - len({p.page_no for p in chunks})
+    visual = sum(page.status == "visual" for page in pages or [])
+    if visual:
+        notify(f"{title} — preserved {visual} image-only page(s) for the textbook. Search needs OCR.")
+    missing -= visual
+    if missing > 0:
+        notify(f"{title} — skipped {missing} page(s) with no readable text. Check for scans.")
+    with conn:
+        inserted = add_source(conn, pid, kind="book", title=title, digest=digest,
+                              page_count=count, passages=chunks, visual_only=not chunks)
+        if inserted:
+            sid = conn.execute("SELECT id FROM sources WHERE project_id=? AND digest=?",
+                               (pid, digest)).fetchone()[0]
+            documents.store(conn, sid, Path(filename).name, pages or documents.from_passages(conn, sid, count))
+            conn.executemany("""INSERT INTO block_chunks
+                 SELECT b.id,p.id,?,? FROM content_blocks b JOIN passages p ON p.source_id=b.source_id
+                 WHERE b.source_id=? AND b.page_no=? AND b.ordinal=? AND p.position=?""",
+                 ((a,z,sid,num,ordinal,pos) for num,ordinal,pos,a,z in links))
+            progress("Indexing and saving",count,count)
+            start = perf_counter()
+            ensure_project_vectors(conn, pid)
+            conn.execute("INSERT INTO import_cost VALUES (?,?)", (sid,documents.elapsed(start)))
+    return inserted
+
+
 @bp.route("/", methods=["GET", "POST"])
 def library(pid):
     conn = db()
     if request.method == "POST":
-        added = 0
-        for upload in request.files.getlist("books"):
-            filename = upload.filename or "Untitled"
-            ext = Path(filename).suffix.lower()
-            title = Path(filename).stem[:160] or "Untitled"
-            data = upload.read()
-            if not data:
-                flash(f"{title} — file is empty.")
-                continue
-            digest = sha256(data).hexdigest()
-            if conn.execute("SELECT 1 FROM sources WHERE project_id=? AND digest=?",
-                            (pid, digest)).fetchone():
-                flash(f"{title} is already in your library.")
-                continue
-            try:
-                if ext in {".md", ".markdown"}:
-                    count, chunks = parse_text(data, is_markdown=True)
-                elif ext == ".txt":
-                    count, chunks = parse_text(data, is_markdown=False)
-                else:
-                    count, chunks = parse_pdf(data)
-            except ValueError as exc:
-                flash(f"{title} — {exc}")
-                continue
-            missing = count - len({p.page_no for p in chunks})
-            if missing:
-                flash(f"{title} — skipped {missing} page(s) with no readable text. Check for scans.")
-            with conn:
-                inserted = add_source(conn, pid, kind="book", title=title, digest=digest,
-                                      page_count=count, passages=chunks)
-                if inserted:
-                    added += 1
-                    if not remote_embed_url():
-                        ensure_project_vectors(conn, pid, batch_limit=1000)
+        uploads = request.files.getlist("books")
+        if request.args.get("monitor") == "1":
+            token = imports.start(pid, uploads, _import_one)
+            return {"id": token}, 202
+        added = sum(_import_one(conn,pid,u.filename or "Untitled",u.read(),flash,lambda *_: None)
+                    for u in uploads)
         if added:
             flash(f"Added {added} {'file' if added == 1 else 'files'} to your library.")
         return redirect(url_for("intake.library", pid=pid))
+    if "import" in request.args:
+        return imports.status(pid, request.args["import"]), 200, {"Cache-Control":"no-store"}
+    recent = imports.status(pid, latest=True)
+    active = recent if recent and recent["state"] in ("queued","running") else None
+    finished = recent if recent and not active and request.args.get("finished") == recent["id"] else None
     # Older installations can have multiple independent sets of books.
     others = conn.execute(
         """SELECT p.id, count(*) AS count, min(s.title) AS example
            FROM projects p JOIN sources s ON p.id=s.project_id
            WHERE p.id<>? GROUP BY p.id ORDER BY p.id DESC""", (pid,)).fetchall()
-    return render_template("library.html", sources=list_sources(conn, pid), others=others)
+    return render_template("library.html", sources=list_sources(conn, pid), others=others, active=active, finished=finished)
 
 
 @bp.post("/sources/<int:sid>/delete")

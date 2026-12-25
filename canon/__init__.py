@@ -4,7 +4,7 @@ from urllib.parse import urlparse
 
 from flask import Flask, abort, g, jsonify, redirect, request, url_for
 
-from . import curriculum, editions, intake, search
+from . import curriculum, editions, intake, search, textbooks
 from .db import close, db, initialize, project_stats
 from .embeddings import active_model_name, compute_backend_label
 from .summarizer import ensure_project_summaries
@@ -28,7 +28,7 @@ def create_app(config=None):
     app.teardown_appcontext(close)
     with app.app_context():
         initialize()
-    for module in (intake, search, curriculum, editions):
+    for module in (intake, search, curriculum, editions, textbooks):
         suffix = module.bp.url_prefix or ""
         app.register_blueprint(module.bp, url_prefix="/library/<int:pid>" + suffix)
         # Keep existing bookmarks and pending submissions usable after the UI change.

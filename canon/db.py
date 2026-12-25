@@ -32,13 +32,18 @@ def initialize():
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf8"))
     with conn:
+        # Old vectors have no verifiable model identity. Rebuild lazily, never relabel.
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(passage_vectors)")}
+        for column in ("revision", "preprocessing"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE passage_vectors ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
         if not conn.execute("SELECT 1 FROM projects LIMIT 1").fetchone():
             conn.execute("INSERT INTO projects(name) VALUES ('My library')")
 
 
-def add_source(conn, project_id, *, kind, title, digest, page_count, passages, uri=None):
+def add_source(conn, project_id, *, kind, title, digest, page_count, passages, uri=None, visual_only=False):
     """Return False for identical content. Inserts, index and invalidation are atomic."""
-    if not passages:
+    if not passages and not visual_only:
         raise ValueError("No readable passages found.")
     cur = conn.execute(
         """INSERT INTO sources(project_id,kind,title,digest,page_count,uri)
@@ -57,8 +62,9 @@ def add_source(conn, project_id, *, kind, title, digest, page_count, passages, u
 
 def list_sources(conn, project_id):
     return conn.execute(
-        """SELECT s.*,count(DISTINCT p.page_no) AS readable
-           FROM sources s JOIN passages p ON p.source_id=s.id
+        """SELECT s.*,count(DISTINCT p.page_no) AS readable,
+              (SELECT count(*) FROM document_pages d WHERE d.source_id=s.id AND d.status='visual') AS visual
+           FROM sources s LEFT JOIN passages p ON p.source_id=s.id
            WHERE s.project_id=? GROUP BY s.id ORDER BY s.id DESC""", (project_id,)
     ).fetchall()
 
@@ -71,11 +77,11 @@ def delete_source(conn, project_id, source_id):
     return False
 
 
-def save_vectors(conn, model, rows):
+def save_vectors(conn, model, rows, revision, preprocessing):
     """Persist L2-normalized float32 vector bytes for passages."""
     conn.executemany(
-        "INSERT OR REPLACE INTO passage_vectors(passage_id,model,dims,vector) VALUES(?,?,?,?)",
-        ((pid, model, dims, blob) for pid, dims, blob in rows),
+        "INSERT OR REPLACE INTO passage_vectors(passage_id,model,dims,vector,revision,preprocessing) VALUES(?,?,?,?,?,?)",
+        ((pid, model, dims, blob, revision, preprocessing) for pid, dims, blob in rows),
     )
 
 

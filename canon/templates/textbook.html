@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Unified textbook{% endblock %}
+{% block content %}
+{% macro history(tasks) %}
+<div data-tasks>
+  {% for task in tasks %}
+  <div class="row"><span>✓ {{task.name}}</span><small>{{task.duration}}</small></div>
+  {% endfor %}
+</div>
+{% endmacro %}
+<div class="row"><a href="{{url_for('editions.history',pid=pid)}}">← My books</a>
+{% if book.state=='ready' %}<span class="pill active">✓ 100% complete</span>{% endif %}</div>
+<h1>{{book.title}}</h1>
+{% if book.state=='failed' %}
+<p role="alert">Processing stopped during “{{book.stage}}”. Your original sources are safe. Try again with a smaller selection or check the source PDF.</p>
+{{history(tasks)}}
+<a href="{{url_for('intake.library',pid=pid)}}">Back to library</a>
+{% elif book.state!='ready' %}
+<div class="card task-progress" id="book-progress">
+  <div class="row"><strong data-stage role="status">{{book.stage}}</strong><span data-percent>{{percent}}%</span></div>
+  <progress max="100" value="{{percent}}" aria-label="Book generation progress"></progress>
+  <small data-detail>Based on completed steps · {{sources|length}} selected {{'book' if sources|length==1 else 'books'}}</small>
+  <small class="reconnect" role="status"></small>
+  <h2>Completed tasks</h2>
+  {{history(tasks)}}
+</div>
+<p>You can leave this page and follow progress in <a href="{{url_for('editions.history',pid=pid)}}">My books</a>.</p>
+{% else %}
+{% if research %}<p class="intro">{{book.stage.removeprefix('Complete · ') if 'target' in book.stage else 'Quick review'}} · {{sources|length}} selected documents · {{pages|length}} source pages</p>
+{% else %}<p class="intro">Documents · {{sources|length}} &nbsp; Pages · {{pages|length}} &nbsp; Concepts / chapters · {{chapters|length}} &nbsp; Subsections · {{sections}}</p>{% endif %}
+{% if tasks %}<details class="card"><summary>{{tasks|length}} completed tasks · View timings</summary>
+{{history(tasks)}}
+{% if 'source excerpts checked' in book.stage %}
+<p>Excerpts were checked against the imported text. The PDF check looks for blank pages, missing text and changed page markers. Review the chapter evidence for context and accuracy.</p>
+{% endif %}
+</details>{% endif %}
+<div class="card pdf-reader" id="pdf-reader" role="region" aria-label="PDF preview">
+  <div class="row pdf-heading">
+    <h2>PDF preview</h2>
+    <div class="row">
+      <a href="?preview=pdf" target="_blank" rel="noopener">Open PDF ↗</a>
+      <a class="primary" href="?download=pdf">Download PDF ↓</a>
+    </div>
+  </div>
+  <div class="row pdf-toolbar">
+    <form class="row" id="page-form">
+      <button type="button" class="soft" id="prev-page" aria-label="Previous page" disabled>←</button>
+      <label>Page <input id="page-number" type="number" inputmode="numeric" min="1" value="1" required disabled></label>
+      <span id="page-count"></span>
+      <button type="button" class="soft" id="next-page" aria-label="Next page" disabled>→</button>
+    </form>
+    <button type="button" class="soft" id="zoom-page" aria-pressed="false" disabled>Zoom in</button>
+  </div>
+  <div class="pdf-canvas" tabindex="0" aria-label="Document page">
+    <img hidden alt="">
+  </div>
+  <div role="status" class="preview-message">Loading preview…</div>
+  <button type="button" class="soft" id="retry-preview" hidden>Retry preview</button>
+  <noscript><p>Choose Open PDF to read the book in your browser.</p></noscript>
+</div>
+<div class="card">
+<div class="row">{% for n,label in [(kept,'Retained'),(merged,'Merged'),(excluded,'Structural'),(failed,'Failed'),(included,'Figures included')] %}
+<div><strong>{{n}}</strong><small>{{label}}</small></div>{% endfor %}</div>
+{% if joined or abridged %}<p>{{joined}} wrapped lines rejoined · {{abridged}} blocks left out for brevity. Expand the evidence below to review them.</p>{% endif %}
+<p>{{rows|length}} of {{total}} blocks accounted for · {{total-rows|length}} pending. This counts decisions, including failures. Review the sources to judge knowledge retention.</p>
+{% set bad=pages|selectattr('status','equalto','failed')|list|length %}
+<p>{{pages|length-bad}} pages processed, {{pages|selectattr('status','equalto','visual')|list|length}} image-only · {{bad}} failed.</p>
+{% if figures %}<p>{{figures|length}} visual blocks found. {{included}} included in the PDF. Diagram interpretation unavailable.</p>{% endif %}
+{% set warnings=pages|selectattr('warning')|list %}
+{% if warnings %}<details open><summary>Review {{warnings|length}} pages</summary>
+{% for p in warnings %}<p>{{p.filename}} · p. {{p.page_no}} — {{p.warning}}</p>{% endfor %}</details>{% endif %}
+</div>
+<h2>Chapter evidence</h2>
+{% if compact %}<p>Showing the passages used for the guide. <a href="?all=1">Review all {{total}} source blocks</a></p>
+{% else %}<p>Expand a chapter to check each source, original passage and merge decision.</p>{% endif %}
+{% for n,blocks in chapters.items() %}
+<details class="card"><summary>Part {{blocks[0].part}} · {{n}}. {{blocks[0].concept}} ({{blocks|length}} blocks)</summary>
+{% for b in blocks %}
+<div class="audit" id="block-{{b.block}}"><small>{{b.title}} · p. {{b.page_no}} · Block {{b.block}} · {{b.category}}{% if b.section %} · {{b.section}}{% endif %}</small>
+{% if b.visual and b.disposition not in ('merged','excluded','joined','abridged') and (not compact or b.category in ('figure','diagram','table','scan')) %}<img class="original" loading="lazy" src="{{url_for('textbooks.visual',pid=pid,job=book.id,block=b.block)}}" alt="{{b.category|capitalize}} from {{b.title}}, page {{b.page_no}}">{% endif %}
+<p>{{b.original}}</p>
+<strong>{{b.disposition|capitalize}}</strong> · {{b.reason}}{% if b.disposition=='merged' %} → Block {{b.retained}}{% endif %}</div>
+{% endfor %}</details>
+{% endfor %}
+<details class="card"><summary>Learning order</summary>
+{% for edge in edges %}<p>Chapter {{edge.prior}} → {{edge.subsequent}} · {{edge.rule}} · Block {{edge.evidence}}
+{% if edge.prior > edge.subsequent %} · Cycle, kept stable source order{% endif %}</p>{% else %}<p>No prerequisite evidence found. Chapters follow stable source order within each part.</p>{% endfor %}</details>
+<details class="card"><summary>Processing details</summary>
+<p>Search index · {{book.backend}}{% if book.backend=='hash-384' %} · Local fallback when MiniLM is unavailable or disabled{% endif %}</p>
+<p>Extraction and OCR times come from import. Zero can mean a stage did not run.</p>
+{% for time in timings %}<div class="row">{{time.stage}} <span>{{"%.2f"|format(time.milliseconds)}} ms</span></div>{% endfor %}</details>
+{% endif %}
+{% endblock %}

@@ -35,6 +35,8 @@
 {% else %}
 <p class="intro">Find a passage in your books, notes or saved articles.</p>
 {% endif %}
+<details><summary>Search index</summary>
+<p>{{embedder}} · 384 dimensions{% if embedder == "hash-384" %} · Local word and character features. Used when MiniLM is unavailable or disabled.{% endif %}</p></details>
 {% if remote_search %}<p>Search sends your query and text for indexing to the connected search service.</p>{% endif %}
 <form class="row bar search-bar" method="get" action="{{url_for('search.find',pid=pid)}}" role="search">
   {% if lesson %}<input type="hidden" name="lesson" value="{{lesson.id}}">{% endif %}
